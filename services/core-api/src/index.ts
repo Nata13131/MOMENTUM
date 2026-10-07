@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-
+import { createWorkspace } from "./workspace/workspace.service.js";
 const PORT = 3000;
 const API_VERSION = "v1";
 
@@ -21,6 +21,21 @@ const server = createServer((request, response) => {
 
     return;
   }
+  if (url === "/api/v1/workspaces/test") {
+  const workspace = createWorkspace(
+    "Test Workspace",
+    "worker",
+    "system",
+  );
+
+  response.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+
+  response.end(JSON.stringify(workspace));
+
+  return;
+}
 
   if (url === "/api/v1") {
     response.writeHead(200, {
