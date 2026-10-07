@@ -1,6 +1,12 @@
 import { createServer } from "node:http";
 
 import {
+  createUser,
+  getUserById,
+  getUsers,
+} from "./user/user.service.js";
+
+import {
   createWorkspace,
   getWorkspaceById,
   getWorkspaces,
@@ -159,6 +165,123 @@ const server = createServer(async (request, response) => {
       });
 
       response.end(JSON.stringify(workspace));
+
+      return;
+    } catch {
+      response.writeHead(400, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          error: "Invalid JSON",
+        }),
+      );
+
+      return;
+    }
+  }
+
+  if (url?.startsWith("/api/v1/users/") && request.method === "GET") {
+    const userId = url.split("/").pop();
+
+    if (!userId) {
+      response.writeHead(400, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          error: "User ID is required",
+        }),
+      );
+
+      return;
+    }
+
+    const user = await getUserById(userId);
+
+    if (!user) {
+      response.writeHead(404, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          error: "User not found",
+        }),
+      );
+
+      return;
+    }
+
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(JSON.stringify(user));
+
+    return;
+  }
+
+  if (url === "/api/v1/users" && request.method === "GET") {
+    const users = await getUsers();
+
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(JSON.stringify(users));
+
+    return;
+  }
+
+  if (url === "/api/v1/users" && request.method === "POST") {
+    try {
+      const body = (await readJsonBody(request)) as {
+        name?: string;
+        role?: "owner" | "admin" | "operator";
+      };
+
+      if (!body.name || !body.role) {
+        response.writeHead(400, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "name and role are required",
+          }),
+        );
+
+        return;
+      }
+
+      if (
+        body.role !== "owner" &&
+        body.role !== "admin" &&
+        body.role !== "operator"
+      ) {
+        response.writeHead(400, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "role must be owner, admin or operator",
+          }),
+        );
+
+        return;
+      }
+
+      const user = await createUser(body.name, body.role);
+
+      response.writeHead(201, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(JSON.stringify(user));
 
       return;
     } catch {
