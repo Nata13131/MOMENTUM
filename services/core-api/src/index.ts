@@ -1,5 +1,8 @@
 import { createServer } from "node:http";
-import { createWorkspace } from "./workspace/workspace.service.js";
+import {
+  createWorkspace,
+  getWorkspaces,
+} from "./workspace/workspace.service.js";
 const PORT = 3000;
 const API_VERSION = "v1";
 function readJsonBody(request: import("node:http").IncomingMessage): Promise<unknown> {
@@ -44,6 +47,15 @@ const server = createServer(async (request, response) => {
 
     return;
   }
+  if (url === "/api/v1/workspaces" && request.method === "GET") {
+  response.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+
+  response.end(JSON.stringify(getWorkspaces()));
+
+  return;
+}
   if (url === "/api/v1/workspaces" && request.method === "POST") {
   try {
     const body = (await readJsonBody(request)) as {
