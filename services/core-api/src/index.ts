@@ -109,6 +109,19 @@ const server = createServer(async (request, response) => {
 
       return;
     }
+    if (body.type !== "master" && body.type !== "worker") {
+  response.writeHead(400, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+
+  response.end(
+    JSON.stringify({
+      error: "type must be master or worker",
+    }),
+  );
+
+  return;
+}
 
     const workspace = createWorkspace(
       body.name,
