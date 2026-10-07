@@ -47,6 +47,38 @@ const server = createServer(async (request, response) => {
 
     return;
   }
+  if (
+  url?.startsWith("/api/v1/workspaces/") &&
+  request.method === "GET"
+) {
+  const workspaceId = url.split("/").pop();
+
+  const workspace = getWorkspaces().find(
+    (item) => item.id === workspaceId,
+  );
+
+  if (!workspace) {
+    response.writeHead(404, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(
+      JSON.stringify({
+        error: "Workspace not found",
+      }),
+    );
+
+    return;
+  }
+
+  response.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+
+  response.end(JSON.stringify(workspace));
+
+  return;
+}
   if (url === "/api/v1/workspaces" && request.method === "GET") {
   response.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
