@@ -1,23 +1,43 @@
 import { createServer } from "node:http";
 
 const PORT = 3000;
+const API_VERSION = "v1";
 
 const server = createServer((request, response) => {
-  if (request.url?.split("?")[0] === "/health") {
-  response.writeHead(200, {
-    "Content-Type": "application/json; charset=utf-8",
-  });
+  const url = request.url?.split("?")[0];
 
-  response.end(
-    JSON.stringify({
-      service: "MOMENTUM Core API",
-      status: "healthy",
-      version: "0.1.0",
-    }),
-  );
+  if (url === "/health") {
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
 
-  return;
-}
+    response.end(
+      JSON.stringify({
+        service: "MOMENTUM Core API",
+        status: "healthy",
+        version: "0.1.0",
+      }),
+    );
+
+    return;
+  }
+
+  if (url === "/api/v1") {
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(
+      JSON.stringify({
+        service: "MOMENTUM Core API",
+        api: API_VERSION,
+        status: "ok",
+      }),
+    );
+
+    return;
+  }
+
   response.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
   });
