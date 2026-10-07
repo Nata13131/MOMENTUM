@@ -2,8 +2,31 @@ import { createServer } from "node:http";
 import { createWorkspace } from "./workspace/workspace.service.js";
 const PORT = 3000;
 const API_VERSION = "v1";
+function readJsonBody(request: import("node:http").IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let body = "";
 
-const server = createServer((request, response) => {
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+
+    request.on("end", () => {
+      if (!body) {
+        resolve({});
+        return;
+      }
+
+      try {
+        resolve(JSON.parse(body));
+      } catch {
+        reject(new Error("Invalid JSON"));
+      }
+    });
+
+    request.on("error", reject);
+  });
+}
+const server = createServer(async (request, response) => {
   const url = request.url?.split("?")[0];
 
   if (url === "/health") {
@@ -21,20 +44,54 @@ const server = createServer((request, response) => {
 
     return;
   }
-  if (url === "/api/v1/workspaces/test") {
-  const workspace = createWorkspace(
-    "Test Workspace",
-    "worker",
-    "system",
-  );
+  if (url === "/api/v1/workspaces" && request.method === "POST") {
+  try {
+    const body = (await readJsonBody(request)) as {
+      name?: string;
+      type?: "master" | "worker";
+      ownerId?: string;
+    };
 
-  response.writeHead(200, {
-    "Content-Type": "application/json; charset=utf-8",
-  });
+    if (!body.name || !body.type || !body.ownerId) {
+      response.writeHead(400, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
 
-  response.end(JSON.stringify(workspace));
+      response.end(
+        JSON.stringify({
+          error: "name, type and ownerId are required",
+        }),
+      );
 
-  return;
+      return;
+    }
+
+    const workspace = createWorkspace(
+      body.name,
+      body.type,
+      body.ownerId,
+    );
+
+    response.writeHead(201, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(JSON.stringify(workspace));
+
+    return;
+  } catch {
+    response.writeHead(400, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+
+    response.end(
+      JSON.stringify({
+        error: "Invalid JSON",
+      }),
+    );
+
+    return;
+  }
 }
 
   if (url === "/api/v1") {
