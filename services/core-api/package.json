@@ -12,6 +12,11 @@
   "type": "module",
   "devDependencies": {
     "@types/node": "^26.6.4",
+    "@types/pg": "^8.23.1",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.6",
+    "pg": "^8.23.1"
   }
 }
