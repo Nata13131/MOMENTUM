@@ -1,11 +1,17 @@
 import { createServer } from "node:http";
+
 import {
   createWorkspace,
+  getWorkspaceById,
   getWorkspaces,
 } from "./workspace/workspace.service.js";
+
 const PORT = 3000;
 const API_VERSION = "v1";
-function readJsonBody(request: import("node:http").IncomingMessage): Promise<unknown> {
+
+function readJsonBody(
+  request: import("node:http").IncomingMessage,
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let body = "";
 
@@ -29,6 +35,7 @@ function readJsonBody(request: import("node:http").IncomingMessage): Promise<unk
     request.on("error", reject);
   });
 }
+
 const server = createServer(async (request, response) => {
   const url = request.url?.split("?")[0];
 
@@ -47,109 +54,127 @@ const server = createServer(async (request, response) => {
 
     return;
   }
+
   if (
-  url?.startsWith("/api/v1/workspaces/") &&
-  request.method === "GET"
-) {
-  const workspaceId = url.split("/").pop();
+    url?.startsWith("/api/v1/workspaces/") &&
+    request.method === "GET"
+  ) {
+    const workspaceId = url.split("/").pop();
 
-  const workspace = getWorkspaces().find(
-    (item) => item.id === workspaceId,
-  );
-
-  if (!workspace) {
-    response.writeHead(404, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-
-    response.end(
-      JSON.stringify({
-        error: "Workspace not found",
-      }),
-    );
-
-    return;
-  }
-
-  response.writeHead(200, {
-    "Content-Type": "application/json; charset=utf-8",
-  });
-
-  response.end(JSON.stringify(workspace));
-
-  return;
-}
-  if (url === "/api/v1/workspaces" && request.method === "GET") {
-  response.writeHead(200, {
-    "Content-Type": "application/json; charset=utf-8",
-  });
-
-  response.end(JSON.stringify(getWorkspaces()));
-
-  return;
-}
-  if (url === "/api/v1/workspaces" && request.method === "POST") {
-  try {
-    const body = (await readJsonBody(request)) as {
-      name?: string;
-      type?: "master" | "worker";
-      ownerId?: string;
-    };
-
-    if (!body.name || !body.type || !body.ownerId) {
+    if (!workspaceId) {
       response.writeHead(400, {
         "Content-Type": "application/json; charset=utf-8",
       });
 
       response.end(
         JSON.stringify({
-          error: "name, type and ownerId are required",
+          error: "Workspace ID is required",
         }),
       );
 
       return;
     }
-    if (body.type !== "master" && body.type !== "worker") {
-  response.writeHead(400, {
-    "Content-Type": "application/json; charset=utf-8",
-  });
 
-  response.end(
-    JSON.stringify({
-      error: "type must be master or worker",
-    }),
-  );
+    const workspace = await getWorkspaceById(workspaceId);
 
-  return;
-}
+    if (!workspace) {
+      response.writeHead(404, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
 
-    const workspace = createWorkspace(
-      body.name,
-      body.type,
-      body.ownerId,
-    );
+      response.end(
+        JSON.stringify({
+          error: "Workspace not found",
+        }),
+      );
 
-    response.writeHead(201, {
+      return;
+    }
+
+    response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
     });
 
     response.end(JSON.stringify(workspace));
 
     return;
-  } catch {
-    response.writeHead(400, {
+  }
+
+  if (url === "/api/v1/workspaces" && request.method === "GET") {
+    const workspaces = await getWorkspaces();
+
+    response.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
     });
 
-    response.end(
-      JSON.stringify({
-        error: "Invalid JSON",
-      }),
-    );
+    response.end(JSON.stringify(workspaces));
 
     return;
   }
-}
+
+  if (url === "/api/v1/workspaces" && request.method === "POST") {
+    try {
+      const body = (await readJsonBody(request)) as {
+        name?: string;
+        type?: "master" | "worker";
+        ownerId?: string;
+      };
+
+      if (!body.name || !body.type || !body.ownerId) {
+        response.writeHead(400, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "name, type and ownerId are required",
+          }),
+        );
+
+        return;
+      }
+
+      if (body.type !== "master" && body.type !== "worker") {
+        response.writeHead(400, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "type must be master or worker",
+          }),
+        );
+
+        return;
+      }
+
+      const workspace = await createWorkspace(
+        body.name,
+        body.type,
+        body.ownerId,
+      );
+
+      response.writeHead(201, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(JSON.stringify(workspace));
+
+      return;
+    } catch {
+      response.writeHead(400, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          error: "Invalid JSON",
+        }),
+      );
+
+      return;
+    }
+  }
 
   if (url === "/api/v1") {
     response.writeHead(200, {

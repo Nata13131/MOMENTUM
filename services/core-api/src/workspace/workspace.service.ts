@@ -1,27 +1,74 @@
 import { randomUUID } from "node:crypto";
+
+import { db } from "../db/database.js";
 import type { Workspace, WorkspaceType } from "./workspace.types.js";
 
-const workspaces: Workspace[] = [];
-
-export function createWorkspace(
+export async function createWorkspace(
   name: string,
   type: WorkspaceType,
   ownerId: string,
-): Workspace {
-  const workspace: Workspace = {
-    id: randomUUID(),
-    name,
-    type,
-    ownerId,
-    active: true,
-    createdAt: new Date().toISOString(),
-  };
+): Promise<Workspace> {
+  const id = randomUUID();
 
-  workspaces.push(workspace);
+  const result = await db.query(
+    `
+      INSERT INTO workspaces (
+        id,
+        name,
+        type,
+        owner_id,
+        active
+      )
+      VALUES ($1, $2, $3, $4, TRUE)
+      RETURNING
+        id,
+        name,
+        type,
+        owner_id AS "ownerId",
+        active,
+        created_at AS "createdAt"
+    `,
+    [id, name, type, ownerId],
+  );
 
-  return workspace;
+  return result.rows[0] as Workspace;
 }
 
-export function getWorkspaces(): Workspace[] {
-  return [...workspaces];
+export async function getWorkspaces(): Promise<Workspace[]> {
+  const result = await db.query(
+    `
+      SELECT
+        id,
+        name,
+        type,
+        owner_id AS "ownerId",
+        active,
+        created_at AS "createdAt"
+      FROM workspaces
+      ORDER BY created_at ASC
+    `,
+  );
+
+  return result.rows as Workspace[];
+}
+
+export async function getWorkspaceById(
+  id: string,
+): Promise<Workspace | undefined> {
+  const result = await db.query(
+    `
+      SELECT
+        id,
+        name,
+        type,
+        owner_id AS "ownerId",
+        active,
+        created_at AS "createdAt"
+      FROM workspaces
+      WHERE id = $1
+    `,
+    [id],
+  );
+
+  return result.rows[0] as Workspace | undefined;
 }
