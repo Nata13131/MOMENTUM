@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 
 import { login } from "./auth/auth.login.js";
 import { requireSession } from "./auth/auth.guard.js";
+import { db } from "./db/database.js";
 
 import {
   createUser,
@@ -110,6 +111,62 @@ const server = createServer(async (request, response) => {
 
   if (
     url?.startsWith("/api/v1/workspaces/") &&
+    request.method === "DELETE"
+  ) {
+    const session = await requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
+    if (session.role !== "owner" && session.role !== "admin") {
+      sendJson(response, 403, {
+        error: "Insufficient permissions",
+      });
+
+      return;
+    }
+
+    const workspaceId = url.slice("/api/v1/workspaces/".length);
+
+    if (!workspaceId) {
+      sendJson(response, 400, {
+        error: "Workspace ID is required",
+      });
+
+      return;
+    }
+
+    const result = await db.query(
+      `
+        DELETE FROM workspaces
+        WHERE id = $1
+          AND owner_id = $2
+      `,
+      [workspaceId, session.userId],
+    );
+
+    if (result.rowCount === 0) {
+      sendJson(response, 404, {
+        error: "Workspace not found",
+      });
+
+      return;
+    }
+
+    sendJson(response, 200, {
+      success: true,
+    });
+
+    return;
+  }
+
+  if (
+    url?.startsWith("/api/v1/workspaces/") &&
     request.method === "GET"
   ) {
     const session = await requireSession(request.headers.authorization);
@@ -133,9 +190,9 @@ const server = createServer(async (request, response) => {
     }
 
     const workspace = await getWorkspaceById(
-  workspaceId,
-  session.userId,
-);
+      workspaceId,
+      session.userId,
+    );
 
     if (!workspace) {
       sendJson(response, 404, {
@@ -274,7 +331,8 @@ const server = createServer(async (request, response) => {
 
       return;
     }
-        if (session.role !== "owner" && session.role !== "admin") {
+
+    if (session.role !== "owner" && session.role !== "admin") {
       sendJson(response, 403, {
         error: "Forbidden",
       });

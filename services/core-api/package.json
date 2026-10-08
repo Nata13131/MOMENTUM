@@ -1,9 +1,12 @@
 {
   "name": "core-api",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "MOMENTUM Core API",
+  "main": "dist/index.js",
   "scripts": {
+    "dev": "node dist/index.js",
+    "build": "tsc",
+    "start": "node dist/index.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
