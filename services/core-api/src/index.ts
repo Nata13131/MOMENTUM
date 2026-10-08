@@ -274,6 +274,13 @@ const server = createServer(async (request, response) => {
 
       return;
     }
+        if (session.role !== "owner" && session.role !== "admin") {
+      sendJson(response, 403, {
+        error: "Forbidden",
+      });
+
+      return;
+    }
 
     const users = await getUsers();
 
