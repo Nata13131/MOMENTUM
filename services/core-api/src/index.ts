@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 
 import { login } from "./auth/auth.login.js";
+import { requireSession } from "./auth/auth.guard.js";
 
 import {
   createUser,
@@ -16,6 +17,18 @@ import {
 
 const PORT = 3000;
 const API_VERSION = "v1";
+
+function sendJson(
+  response: import("node:http").ServerResponse,
+  statusCode: number,
+  data: unknown,
+): void {
+  response.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+  });
+
+  response.end(JSON.stringify(data));
+}
 
 function readJsonBody(
   request: import("node:http").IncomingMessage,
@@ -48,17 +61,11 @@ const server = createServer(async (request, response) => {
   const url = request.url?.split("?")[0];
 
   if (url === "/health") {
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
+    sendJson(response, 200, {
+      service: "MOMENTUM Core API",
+      status: "healthy",
+      version: "0.1.0",
     });
-
-    response.end(
-      JSON.stringify({
-        service: "MOMENTUM Core API",
-        status: "healthy",
-        version: "0.1.0",
-      }),
-    );
 
     return;
   }
@@ -70,15 +77,9 @@ const server = createServer(async (request, response) => {
       };
 
       if (!body.userId) {
-        response.writeHead(400, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 400, {
+          error: "userId is required",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "userId is required",
-          }),
-        );
 
         return;
       }
@@ -86,40 +87,22 @@ const server = createServer(async (request, response) => {
       const token = await login(body.userId);
 
       if (!token) {
-        response.writeHead(401, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 401, {
+          error: "Invalid or inactive user",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "Invalid or inactive user",
-          }),
-        );
 
         return;
       }
 
-      response.writeHead(200, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 200, {
+        token,
       });
-
-      response.end(
-        JSON.stringify({
-          token,
-        }),
-      );
 
       return;
     } catch {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 400, {
+        error: "Invalid JSON",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "Invalid JSON",
-        }),
-      );
 
       return;
     }
@@ -129,18 +112,22 @@ const server = createServer(async (request, response) => {
     url?.startsWith("/api/v1/workspaces/") &&
     request.method === "GET"
   ) {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
     const workspaceId = url.split("/").pop();
 
     if (!workspaceId) {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 400, {
+        error: "Workspace ID is required",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "Workspace ID is required",
-        }),
-      );
 
       return;
     }
@@ -148,41 +135,55 @@ const server = createServer(async (request, response) => {
     const workspace = await getWorkspaceById(workspaceId);
 
     if (!workspace) {
-      response.writeHead(404, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 404, {
+        error: "Workspace not found",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "Workspace not found",
-        }),
-      );
 
       return;
     }
 
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-
-    response.end(JSON.stringify(workspace));
+    sendJson(response, 200, workspace);
 
     return;
   }
 
   if (url === "/api/v1/workspaces" && request.method === "GET") {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
     const workspaces = await getWorkspaces();
 
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-
-    response.end(JSON.stringify(workspaces));
+    sendJson(response, 200, workspaces);
 
     return;
   }
 
   if (url === "/api/v1/workspaces" && request.method === "POST") {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
+    if (session.role !== "owner" && session.role !== "admin") {
+      sendJson(response, 403, {
+        error: "Insufficient permissions",
+      });
+
+      return;
+    }
+
     try {
       const body = (await readJsonBody(request)) as {
         name?: string;
@@ -191,29 +192,17 @@ const server = createServer(async (request, response) => {
       };
 
       if (!body.name || !body.type || !body.ownerId) {
-        response.writeHead(400, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 400, {
+          error: "name, type and ownerId are required",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "name, type and ownerId are required",
-          }),
-        );
 
         return;
       }
 
       if (body.type !== "master" && body.type !== "worker") {
-        response.writeHead(400, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 400, {
+          error: "type must be master or worker",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "type must be master or worker",
-          }),
-        );
 
         return;
       }
@@ -224,41 +213,35 @@ const server = createServer(async (request, response) => {
         body.ownerId,
       );
 
-      response.writeHead(201, {
-        "Content-Type": "application/json; charset=utf-8",
-      });
-
-      response.end(JSON.stringify(workspace));
+      sendJson(response, 201, workspace);
 
       return;
     } catch {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 400, {
+        error: "Invalid JSON",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "Invalid JSON",
-        }),
-      );
 
       return;
     }
   }
 
   if (url?.startsWith("/api/v1/users/") && request.method === "GET") {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
     const userId = url.split("/").pop();
 
     if (!userId) {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 400, {
+        error: "User ID is required",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "User ID is required",
-        }),
-      );
 
       return;
     }
@@ -266,41 +249,55 @@ const server = createServer(async (request, response) => {
     const user = await getUserById(userId);
 
     if (!user) {
-      response.writeHead(404, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 404, {
+        error: "User not found",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "User not found",
-        }),
-      );
 
       return;
     }
 
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-
-    response.end(JSON.stringify(user));
+    sendJson(response, 200, user);
 
     return;
   }
 
   if (url === "/api/v1/users" && request.method === "GET") {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
     const users = await getUsers();
 
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-    });
-
-    response.end(JSON.stringify(users));
+    sendJson(response, 200, users);
 
     return;
   }
 
   if (url === "/api/v1/users" && request.method === "POST") {
+    const session = requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+
+      return;
+    }
+
+    if (session.role !== "owner" && session.role !== "admin") {
+      sendJson(response, 403, {
+        error: "Insufficient permissions",
+      });
+
+      return;
+    }
+
     try {
       const body = (await readJsonBody(request)) as {
         name?: string;
@@ -308,15 +305,9 @@ const server = createServer(async (request, response) => {
       };
 
       if (!body.name || !body.role) {
-        response.writeHead(400, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 400, {
+          error: "name and role are required",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "name and role are required",
-          }),
-        );
 
         return;
       }
@@ -326,70 +317,42 @@ const server = createServer(async (request, response) => {
         body.role !== "admin" &&
         body.role !== "operator"
       ) {
-        response.writeHead(400, {
-          "Content-Type": "application/json; charset=utf-8",
+        sendJson(response, 400, {
+          error: "role must be owner, admin or operator",
         });
-
-        response.end(
-          JSON.stringify({
-            error: "role must be owner, admin or operator",
-          }),
-        );
 
         return;
       }
 
       const user = await createUser(body.name, body.role);
 
-      response.writeHead(201, {
-        "Content-Type": "application/json; charset=utf-8",
-      });
-
-      response.end(JSON.stringify(user));
+      sendJson(response, 201, user);
 
       return;
     } catch {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
+      sendJson(response, 400, {
+        error: "Invalid JSON",
       });
-
-      response.end(
-        JSON.stringify({
-          error: "Invalid JSON",
-        }),
-      );
 
       return;
     }
   }
 
   if (url === "/api/v1") {
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
+    sendJson(response, 200, {
+      service: "MOMENTUM Core API",
+      api: API_VERSION,
+      status: "ok",
     });
-
-    response.end(
-      JSON.stringify({
-        service: "MOMENTUM Core API",
-        api: API_VERSION,
-        status: "ok",
-      }),
-    );
 
     return;
   }
 
-  response.writeHead(200, {
-    "Content-Type": "application/json; charset=utf-8",
+  sendJson(response, 200, {
+    service: "MOMENTUM Core API",
+    status: "ok",
+    version: "0.1.0",
   });
-
-  response.end(
-    JSON.stringify({
-      service: "MOMENTUM Core API",
-      status: "ok",
-      version: "0.1.0",
-    }),
-  );
 });
 
 server.listen(PORT, () => {
