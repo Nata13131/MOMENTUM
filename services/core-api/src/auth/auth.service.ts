@@ -1,49 +1,71 @@
 import { randomUUID } from "node:crypto";
 
-import type { AuthSession } from "./auth.types.js";
+import { db } from "../db/database.js";
 import type { UserRole } from "../user/user.types.js";
-
-const sessions = new Map<string, AuthSession>();
+import type { AuthSession } from "./auth.types.js";
 
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 24;
 
-export function createSession(
+export async function createSession(
   userId: string,
   role: UserRole,
-): string {
+): Promise<string> {
   const token = randomUUID();
 
   const now = Date.now();
 
-  const session: AuthSession = {
-    userId,
-    role,
-    createdAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + SESSION_DURATION_MS).toISOString(),
-  };
+  const createdAt = new Date(now);
+  const expiresAt = new Date(now + SESSION_DURATION_MS);
 
-  sessions.set(token, session);
+  await db.query(
+    `
+      INSERT INTO sessions (
+        token,
+        user_id,
+        role,
+        created_at,
+        expires_at
+      )
+      VALUES ($1, $2, $3, $4, $5)
+    `,
+    [
+      token,
+      userId,
+      role,
+      createdAt,
+      expiresAt,
+    ],
+  );
 
   return token;
 }
 
-export function getSession(
+export async function getSession(
   token: string,
-): AuthSession | undefined {
-  const session = sessions.get(token);
+): Promise<AuthSession | undefined> {
+  const result = await db.query(
+    `
+      SELECT
+        user_id AS "userId",
+        role,
+        created_at AS "createdAt",
+        expires_at AS "expiresAt"
+      FROM sessions
+      WHERE token = $1
+        AND expires_at > NOW()
+    `,
+    [token],
+  );
 
-  if (!session) {
-    return undefined;
-  }
-
-  if (new Date(session.expiresAt).getTime() <= Date.now()) {
-    sessions.delete(token);
-    return undefined;
-  }
-
-  return session;
+  return result.rows[0] as AuthSession | undefined;
 }
 
-export function deleteSession(token: string): void {
-  sessions.delete(token);
+export async function deleteSession(token: string): Promise<void> {
+  await db.query(
+    `
+      DELETE FROM sessions
+      WHERE token = $1
+    `,
+    [token],
+  );
 }

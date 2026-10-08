@@ -1,6 +1,6 @@
 import { getSession } from "./auth.service.js";
 
-export function requireSession(
+export async function requireSession(
   authorizationHeader: string | undefined,
 ) {
   if (!authorizationHeader) {
@@ -17,5 +17,5 @@ export function requireSession(
     return undefined;
   }
 
-  return getSession(token);
+  return await getSession(token);
 }

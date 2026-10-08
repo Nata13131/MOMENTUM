@@ -112,7 +112,7 @@ const server = createServer(async (request, response) => {
     url?.startsWith("/api/v1/workspaces/") &&
     request.method === "GET"
   ) {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
@@ -151,7 +151,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (url === "/api/v1/workspaces" && request.method === "GET") {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
@@ -169,7 +169,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (url === "/api/v1/workspaces" && request.method === "POST") {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
@@ -229,7 +229,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (url?.startsWith("/api/v1/users/") && request.method === "GET") {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
@@ -265,7 +265,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (url === "/api/v1/users" && request.method === "GET") {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
@@ -283,7 +283,7 @@ const server = createServer(async (request, response) => {
   }
 
   if (url === "/api/v1/users" && request.method === "POST") {
-    const session = requireSession(request.headers.authorization);
+    const session = await requireSession(request.headers.authorization);
 
     if (!session) {
       sendJson(response, 401, {
