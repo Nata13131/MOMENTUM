@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
 
+import { login } from "./auth/auth.login.js";
+
 import {
   createUser,
   getUserById,
@@ -59,6 +61,68 @@ const server = createServer(async (request, response) => {
     );
 
     return;
+  }
+
+  if (url === "/api/v1/auth/login" && request.method === "POST") {
+    try {
+      const body = (await readJsonBody(request)) as {
+        userId?: string;
+      };
+
+      if (!body.userId) {
+        response.writeHead(400, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "userId is required",
+          }),
+        );
+
+        return;
+      }
+
+      const token = await login(body.userId);
+
+      if (!token) {
+        response.writeHead(401, {
+          "Content-Type": "application/json; charset=utf-8",
+        });
+
+        response.end(
+          JSON.stringify({
+            error: "Invalid or inactive user",
+          }),
+        );
+
+        return;
+      }
+
+      response.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          token,
+        }),
+      );
+
+      return;
+    } catch {
+      response.writeHead(400, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+
+      response.end(
+        JSON.stringify({
+          error: "Invalid JSON",
+        }),
+      );
+
+      return;
+    }
   }
 
   if (
