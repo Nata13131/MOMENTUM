@@ -132,7 +132,10 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    const workspace = await getWorkspaceById(workspaceId);
+    const workspace = await getWorkspaceById(
+  workspaceId,
+  session.userId,
+);
 
     if (!workspace) {
       sendJson(response, 404, {
@@ -158,7 +161,7 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    const workspaces = await getWorkspaces();
+    const workspaces = await getWorkspaces(session.userId);
 
     sendJson(response, 200, workspaces);
 

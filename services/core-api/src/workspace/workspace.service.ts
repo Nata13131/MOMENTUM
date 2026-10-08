@@ -34,7 +34,9 @@ export async function createWorkspace(
   return result.rows[0] as Workspace;
 }
 
-export async function getWorkspaces(): Promise<Workspace[]> {
+export async function getWorkspaces(
+  ownerId: string,
+): Promise<Workspace[]> {
   const result = await db.query(
     `
       SELECT
@@ -45,8 +47,10 @@ export async function getWorkspaces(): Promise<Workspace[]> {
         active,
         created_at AS "createdAt"
       FROM workspaces
+      WHERE owner_id = $1
       ORDER BY created_at ASC
     `,
+    [ownerId],
   );
 
   return result.rows as Workspace[];
@@ -54,6 +58,7 @@ export async function getWorkspaces(): Promise<Workspace[]> {
 
 export async function getWorkspaceById(
   id: string,
+  ownerId: string,
 ): Promise<Workspace | undefined> {
   const result = await db.query(
     `
@@ -66,8 +71,9 @@ export async function getWorkspaceById(
         created_at AS "createdAt"
       FROM workspaces
       WHERE id = $1
+        AND owner_id = $2
     `,
-    [id],
+    [id, ownerId],
   );
 
   return result.rows[0] as Workspace | undefined;
