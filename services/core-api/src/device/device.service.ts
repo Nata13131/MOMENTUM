@@ -1,0 +1,95 @@
+import { randomUUID } from "node:crypto";
+import { db } from "../db/database.js";
+import type { Device, DeviceStatus } from "./device.types.js";
+
+interface DeviceRow {
+  id: string;
+  name: string;
+  user_id: string;
+  workspace_id: string;
+  status: DeviceStatus;
+  created_at: Date;
+  last_seen_at: Date | null;
+}
+
+function toDevice(row: DeviceRow): Device {
+  return {
+    id: row.id,
+    name: row.name,
+    userId: row.user_id,
+    workspaceId: row.workspace_id,
+    status: row.status,
+    createdAt: row.created_at.toISOString(),
+    lastSeenAt: row.last_seen_at?.toISOString() ?? null,
+  };
+}
+
+export async function registerDevice(
+  name: string,
+  userId: string,
+  workspaceId: string,
+): Promise<Device> {
+  const id = randomUUID();
+
+  const result = await db.query<DeviceRow>(
+    `INSERT INTO devices (id, name, user_id, workspace_id, status)
+     SELECT $1, $2, $3, w.id, 'pending'
+     FROM workspaces w
+     WHERE w.id = $4
+       AND w.owner_id = $3
+       AND w.active = TRUE
+       AND w.type = 'worker'
+     RETURNING id, name, user_id, workspace_id, status, created_at, last_seen_at`,
+    [id, name, userId, workspaceId],
+  );
+
+  if (!result.rows[0]) {
+    throw new Error("Workspace not found or access denied");
+  }
+
+  return toDevice(result.rows[0]);
+}
+
+export async function getDevicesForUser(
+  userId: string,
+): Promise<Device[]> {
+  const result = await db.query<DeviceRow>(
+    `SELECT id, name, user_id, workspace_id, status, created_at, last_seen_at
+     FROM devices
+     WHERE user_id = $1
+     ORDER BY created_at DESC`,
+    [userId],
+  );
+
+  return result.rows.map(toDevice);
+}
+
+export async function getDeviceForUser(
+  deviceId: string,
+  userId: string,
+): Promise<Device | null> {
+  const result = await db.query<DeviceRow>(
+    `SELECT id, name, user_id, workspace_id, status, created_at, last_seen_at
+     FROM devices
+     WHERE id = $1 AND user_id = $2`,
+    [deviceId, userId],
+  );
+
+  return result.rows[0] ? toDevice(result.rows[0]) : null;
+}
+
+export async function updateDeviceStatus(
+  deviceId: string,
+  userId: string,
+  status: DeviceStatus,
+): Promise<Device | null> {
+  const result = await db.query<DeviceRow>(
+    `UPDATE devices
+     SET status = $3
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, name, user_id, workspace_id, status, created_at, last_seen_at`,
+    [deviceId, userId, status],
+  );
+
+  return result.rows[0] ? toDevice(result.rows[0]) : null;
+}

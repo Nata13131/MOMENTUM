@@ -2,6 +2,10 @@ import { createServer } from "node:http";
 
 import { login } from "./auth/auth.login.js";
 import { requireSession } from "./auth/auth.guard.js";
+import {
+  registerDevice,
+  getDevicesForUser,
+} from "./device/device.service.js";
 import { db } from "./db/database.js";
 
 import {
@@ -67,7 +71,6 @@ const server = createServer(async (request, response) => {
       status: "healthy",
       version: "0.1.0",
     });
-
     return;
   }
 
@@ -81,7 +84,6 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, {
           error: "userId is required",
         });
-
         return;
       }
 
@@ -91,20 +93,99 @@ const server = createServer(async (request, response) => {
         sendJson(response, 401, {
           error: "Invalid or inactive user",
         });
-
         return;
       }
 
-      sendJson(response, 200, {
-        token,
-      });
-
+      sendJson(response, 200, { token });
       return;
     } catch {
       sendJson(response, 400, {
         error: "Invalid JSON",
       });
+      return;
+    }
+  }
 
+  // List devices belonging to the authenticated user.
+  if (url === "/api/v1/devices" && request.method === "GET") {
+    const session = await requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+      return;
+    }
+
+    try {
+      const devices = await getDevicesForUser(session.userId);
+      sendJson(response, 200, devices);
+    } catch {
+      sendJson(response, 500, {
+        error: "Failed to retrieve devices",
+      });
+    }
+
+    return;
+  }
+
+  // Register a device for a workspace owned by the current user.
+  // New devices start as pending; this route does not activate them.
+  if (url === "/api/v1/devices" && request.method === "POST") {
+    const session = await requireSession(request.headers.authorization);
+
+    if (!session) {
+      sendJson(response, 401, {
+        error: "Authentication required",
+      });
+      return;
+    }
+
+    try {
+      const body = (await readJsonBody(request)) as {
+        name?: string;
+        workspaceId?: string;
+      };
+
+      const name = body.name?.trim();
+      const workspaceId = body.workspaceId;
+
+      if (!name || !workspaceId) {
+        sendJson(response, 400, {
+          error: "name and workspaceId are required",
+        });
+        return;
+      }
+
+      if (name.length > 120) {
+        sendJson(response, 400, {
+          error: "name must be 120 characters or fewer",
+        });
+        return;
+      }
+
+      const device = await registerDevice(
+        name,
+        session.userId,
+        workspaceId,
+      );
+
+      sendJson(response, 201, device);
+      return;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === "Workspace not found or access denied"
+      ) {
+        sendJson(response, 404, {
+          error: "Workspace not found or access denied",
+        });
+        return;
+      }
+
+      sendJson(response, 500, {
+        error: "Failed to register device",
+      });
       return;
     }
   }
@@ -119,7 +200,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -127,7 +207,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 403, {
         error: "Insufficient permissions",
       });
-
       return;
     }
 
@@ -137,16 +216,12 @@ const server = createServer(async (request, response) => {
       sendJson(response, 400, {
         error: "Workspace ID is required",
       });
-
       return;
     }
 
     const result = await db.query(
-      `
-        DELETE FROM workspaces
-        WHERE id = $1
-          AND owner_id = $2
-      `,
+      `DELETE FROM workspaces
+       WHERE id = $1 AND owner_id = $2`,
       [workspaceId, session.userId],
     );
 
@@ -154,14 +229,10 @@ const server = createServer(async (request, response) => {
       sendJson(response, 404, {
         error: "Workspace not found",
       });
-
       return;
     }
 
-    sendJson(response, 200, {
-      success: true,
-    });
-
+    sendJson(response, 200, { success: true });
     return;
   }
 
@@ -175,7 +246,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -185,7 +255,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 400, {
         error: "Workspace ID is required",
       });
-
       return;
     }
 
@@ -198,12 +267,10 @@ const server = createServer(async (request, response) => {
       sendJson(response, 404, {
         error: "Workspace not found",
       });
-
       return;
     }
 
     sendJson(response, 200, workspace);
-
     return;
   }
 
@@ -214,14 +281,11 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
     const workspaces = await getWorkspaces(session.userId);
-
     sendJson(response, 200, workspaces);
-
     return;
   }
 
@@ -232,7 +296,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -240,7 +303,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 403, {
         error: "Insufficient permissions",
       });
-
       return;
     }
 
@@ -255,7 +317,6 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, {
           error: "name, type and ownerId are required",
         });
-
         return;
       }
 
@@ -263,7 +324,6 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, {
           error: "type must be master or worker",
         });
-
         return;
       }
 
@@ -274,13 +334,11 @@ const server = createServer(async (request, response) => {
       );
 
       sendJson(response, 201, workspace);
-
       return;
     } catch {
       sendJson(response, 400, {
         error: "Invalid JSON",
       });
-
       return;
     }
   }
@@ -292,7 +350,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -302,7 +359,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 400, {
         error: "User ID is required",
       });
-
       return;
     }
 
@@ -312,12 +368,10 @@ const server = createServer(async (request, response) => {
       sendJson(response, 404, {
         error: "User not found",
       });
-
       return;
     }
 
     sendJson(response, 200, user);
-
     return;
   }
 
@@ -328,7 +382,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -336,14 +389,11 @@ const server = createServer(async (request, response) => {
       sendJson(response, 403, {
         error: "Forbidden",
       });
-
       return;
     }
 
     const users = await getUsers();
-
     sendJson(response, 200, users);
-
     return;
   }
 
@@ -354,7 +404,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
-
       return;
     }
 
@@ -362,7 +411,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 403, {
         error: "Insufficient permissions",
       });
-
       return;
     }
 
@@ -376,7 +424,6 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, {
           error: "name and role are required",
         });
-
         return;
       }
 
@@ -388,20 +435,16 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, {
           error: "role must be owner, admin or operator",
         });
-
         return;
       }
 
       const user = await createUser(body.name, body.role);
-
       sendJson(response, 201, user);
-
       return;
     } catch {
       sendJson(response, 400, {
         error: "Invalid JSON",
       });
-
       return;
     }
   }
@@ -412,14 +455,11 @@ const server = createServer(async (request, response) => {
       api: API_VERSION,
       status: "ok",
     });
-
     return;
   }
 
-  sendJson(response, 200, {
-    service: "MOMENTUM Core API",
-    status: "ok",
-    version: "0.1.0",
+  sendJson(response, 404, {
+    error: "Route not found",
   });
 });
 
