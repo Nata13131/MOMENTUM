@@ -78,20 +78,26 @@ const server = createServer(async (request, response) => {
     try {
       const body = (await readJsonBody(request)) as {
         userId?: string;
+        password?: string;
       };
 
-      if (!body.userId) {
+      if (
+        typeof body.userId !== "string" ||
+        typeof body.password !== "string" ||
+        !body.userId.trim() ||
+        !body.password
+      ) {
         sendJson(response, 400, {
-          error: "userId is required",
+          error: "userId and password are required",
         });
         return;
       }
 
-      const token = await login(body.userId);
+      const token = await login(body.userId.trim(), body.password);
 
       if (!token) {
         sendJson(response, 401, {
-          error: "Invalid or inactive user",
+          error: "Invalid credentials or inactive user",
         });
         return;
       }

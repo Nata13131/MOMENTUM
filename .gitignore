@@ -45,3 +45,5 @@ Thumbs.db
 data/
 storage/
 backups/
+src/index.ts.backup
+/services/core-api/src/index.ts.backup
