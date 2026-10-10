@@ -6,6 +6,7 @@ import type { User, UserRole } from "./user.types.js";
 export async function createUser(
   name: string,
   role: UserRole,
+  active = true,
 ): Promise<User> {
   const id = randomUUID();
 
@@ -17,7 +18,7 @@ export async function createUser(
         role,
         active
       )
-      VALUES ($1, $2, $3, TRUE)
+      VALUES ($1, $2, $3, $4)
       RETURNING
         id,
         name,
@@ -25,7 +26,7 @@ export async function createUser(
         active,
         created_at AS "createdAt"
     `,
-    [id, name, role],
+    [id, name, role, active],
   );
 
   return result.rows[0] as User;
