@@ -47,7 +47,7 @@ export async function getSession(
     `
       SELECT
         s.user_id AS "userId",
-        s.role,
+        u.role,
         s.created_at AS "createdAt",
         s.expires_at AS "expiresAt"
       FROM sessions s
