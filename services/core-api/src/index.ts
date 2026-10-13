@@ -469,6 +469,15 @@ const server = createServer(async (request, response) => {
         return;
       }
 
+      const owner = await getUserById(body.ownerId);
+
+      if (!owner || !owner.active) {
+        sendJson(response, 404, {
+          error: "Owner not found or inactive",
+        });
+        return;
+      }
+
       const workspace = await createWorkspace(
         name,
         body.type,
