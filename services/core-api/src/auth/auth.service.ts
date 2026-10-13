@@ -39,7 +39,6 @@ export async function createSession(
 export async function getSession(
   token: string,
 ): Promise<AuthSession | undefined> {
-  // Reject malformed tokens before querying PostgreSQL.
   if (typeof token !== "string" || !UUID_PATTERN.test(token)) {
     return undefined;
   }
@@ -47,13 +46,15 @@ export async function getSession(
   const result = await db.query(
     `
       SELECT
-        user_id AS "userId",
-        role,
-        created_at AS "createdAt",
-        expires_at AS "expiresAt"
-      FROM sessions
-      WHERE token = $1
-        AND expires_at > NOW()
+        s.user_id AS "userId",
+        s.role,
+        s.created_at AS "createdAt",
+        s.expires_at AS "expiresAt"
+      FROM sessions s
+      INNER JOIN users u ON u.id = s.user_id
+      WHERE s.token = $1
+        AND s.expires_at > NOW()
+        AND u.active = TRUE
     `,
     [token],
   );
@@ -74,4 +75,3 @@ export async function deleteSession(token: string): Promise<void> {
     [token],
   );
 }
-
