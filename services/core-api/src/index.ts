@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 
 import { login } from "./auth/auth.login.js";
+import { deleteSession } from "./auth/auth.service.js";
 import { requireSession } from "./auth/auth.guard.js";
 import { createUserInvitation } from "./auth/invitation.service.js";
 import { activateInvitation } from "./auth/invitation-activation.service.js";
@@ -218,6 +219,14 @@ const server = createServer(async (request, response) => {
       sendJson(response, 401, {
         error: "Authentication required",
       });
+      return;
+    }
+
+    if (url === "/api/v1/auth/logout" && method === "POST") {
+      const header = request.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
+      if (token) await deleteSession(token);
+      sendJson(response, 200, { success: true });
       return;
     }
 
