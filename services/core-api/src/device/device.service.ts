@@ -77,19 +77,3 @@ export async function getDeviceForUser(
 
   return result.rows[0] ? toDevice(result.rows[0]) : null;
 }
-
-export async function updateDeviceStatus(
-  deviceId: string,
-  userId: string,
-  status: DeviceStatus,
-): Promise<Device | null> {
-  const result = await db.query<DeviceRow>(
-    `UPDATE devices
-     SET status = $3
-     WHERE id = $1 AND user_id = $2
-     RETURNING id, name, user_id, workspace_id, status, created_at, last_seen_at`,
-    [deviceId, userId, status],
-  );
-
-  return result.rows[0] ? toDevice(result.rows[0]) : null;
-}
