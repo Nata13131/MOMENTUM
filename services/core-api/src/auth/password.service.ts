@@ -1,5 +1,10 @@
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import {
+  randomBytes,
+  scrypt as scryptCallback,
+  timingSafeEqual,
+} from "node:crypto";
 import { promisify } from "node:util";
+import type { PoolClient } from "pg";
 
 import { db } from "../db/database.js";
 
@@ -9,6 +14,7 @@ const KEY_LENGTH = 64;
 export async function setPassword(
   userId: string,
   password: string,
+  client?: PoolClient,
 ): Promise<void> {
   if (password.length < 12) {
     throw new Error("Password must be at least 12 characters");
@@ -18,7 +24,9 @@ export async function setPassword(
   const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
   const passwordHash = `scrypt$${salt}$${derivedKey.toString("hex")}`;
 
-  await db.query(
+  const queryable = client ?? db;
+
+  await queryable.query(
     `INSERT INTO user_credentials (user_id, password_hash, password_updated_at)
      VALUES ($1, $2, NOW())
      ON CONFLICT (user_id)

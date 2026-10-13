@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 
 import { db } from "../db/database.js";
 import type { User, UserRole } from "./user.types.js";
@@ -7,10 +8,12 @@ export async function createUser(
   name: string,
   role: UserRole,
   active = true,
+  client?: PoolClient,
 ): Promise<User> {
   const id = randomUUID();
+  const queryable = client ?? db;
 
-  const result = await db.query(
+  const result = await queryable.query(
     `
       INSERT INTO users (
         id,
