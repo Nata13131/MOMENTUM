@@ -9,6 +9,7 @@ import { activateInvitation } from "./auth/invitation-activation.service.js";
 import {
   registerDevice,
   getDevicesForUser,
+  updateDeviceStatus,
 } from "./device/device.service.js";
 
 import { db } from "./db/database.js";
@@ -306,7 +307,70 @@ const server = createServer(async (request, response) => {
 
       return;
     }
+    // Owners can activate pending devices or revoke device access.
+    if (
+      url?.startsWith("/api/v1/devices/") &&
+      url.endsWith("/status") &&
+      method === "PATCH"
+    ) {
+      if (session.role !== "owner") {
+        sendJson(response, 403, {
+          error: "Insufficient permissions",
+        });
+        return;
+      }
 
+      const deviceId = url.slice(
+        "/api/v1/devices/".length,
+        -"/status".length,
+      );
+
+      if (!isValidUuid(deviceId)) {
+        sendJson(response, 400, {
+          error: "Valid device ID is required",
+        });
+        return;
+      }
+
+      let body: { status?: string };
+
+      try {
+        body = (await readJsonBody(request)) as typeof body;
+      } catch (error) {
+        sendJson(
+          response,
+          error instanceof Error &&
+            error.message === "Request body too large"
+            ? 413
+            : 400,
+          { error: "Invalid request body" },
+        );
+        return;
+      }
+
+      if (body.status !== "active" && body.status !== "revoked") {
+        sendJson(response, 400, {
+          error: "Status must be active or revoked",
+        });
+        return;
+      }
+
+      const device = await updateDeviceStatus(
+        deviceId,
+        session.userId,
+        body.status,
+      );
+
+      if (!device) {
+        sendJson(response, 404, {
+          error: "Device not found or already revoked",
+        });
+        return;
+      }
+
+      sendJson(response, 200, device);
+      return;
+    }
     // Delete a workspace owned by the current user.
     if (
       url?.startsWith("/api/v1/workspaces/") &&
