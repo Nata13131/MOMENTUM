@@ -1,4 +1,21 @@
 
+test("device status endpoint rejects unauthenticated requests", async () => {
+  const response = await fetch(
+    `${API_URL}/api/v1/devices/b0af54f5-555e-48d1-96a4-700e4d80b13e/status`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "active" }),
+    },
+  );
+
+  assert.equal(response.status, 401);
+
+  const body = await response.json();
+  assert.equal(body.error, "Authentication required");
+});
 import test from "node:test";
 import assert from "node:assert/strict";
 
