@@ -2,8 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+const API_URL = "http://localhost:3000";
+
 test("API health endpoint returns healthy status", async () => {
-  const response = await fetch("http://localhost:3000/health");
+  const response = await fetch(`${API_URL}/health`);
 
   assert.equal(response.status, 200);
 
@@ -14,7 +16,20 @@ test("API health endpoint returns healthy status", async () => {
 });
 
 test("devices endpoint rejects unauthenticated requests", async () => {
-  const response = await fetch("http://localhost:3000/api/v1/devices");
+  const response = await fetch(`${API_URL}/api/v1/devices`);
+
+  assert.equal(response.status, 401);
+
+  const body = await response.json();
+  assert.equal(body.error, "Authentication required");
+});
+
+test("devices endpoint rejects an invalid token", async () => {
+  const response = await fetch(`${API_URL}/api/v1/devices`, {
+    headers: {
+      Authorization: "Bearer invalid-test-token",
+    },
+  });
 
   assert.equal(response.status, 401);
 
@@ -34,20 +49,16 @@ test("logout invalidates the session token", async (t) => {
     Authorization: `Bearer ${token}`,
   };
 
-  const logoutResponse = await fetch(
-    "http://localhost:3000/api/v1/auth/logout",
-    {
-      method: "POST",
-      headers,
-    },
-  );
+  const logoutResponse = await fetch(`${API_URL}/api/v1/auth/logout`, {
+    method: "POST",
+    headers,
+  });
 
   assert.equal(logoutResponse.status, 200);
 
-  const devicesResponse = await fetch(
-    "http://localhost:3000/api/v1/devices",
-    { headers },
-  );
+  const devicesResponse = await fetch(`${API_URL}/api/v1/devices`, {
+    headers,
+  });
 
   assert.equal(devicesResponse.status, 401);
 });
