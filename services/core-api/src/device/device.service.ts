@@ -1,6 +1,8 @@
+
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
 import type { Device, DeviceStatus } from "./device.types.js";
+import { canChangeDeviceStatus } from "./device-status.policy.js";
 
 interface DeviceRow {
   id: string;
@@ -77,11 +79,28 @@ export async function getDeviceForUser(
 
   return result.rows[0] ? toDevice(result.rows[0]) : null;
 }
+
 export async function updateDeviceStatus(
   deviceId: string,
   ownerId: string,
   status: DeviceStatus,
 ): Promise<Device | null> {
+  const current = await db.query<DeviceRow>(
+    `SELECT d.id, d.name, d.user_id, d.workspace_id, d.status,
+            d.created_at, d.last_seen_at
+     FROM devices d
+     JOIN workspaces w ON w.id = d.workspace_id
+     WHERE d.id = $1 AND w.owner_id = $2`,
+    [deviceId, ownerId],
+  );
+
+  if (
+    !current.rows[0] ||
+    !canChangeDeviceStatus(current.rows[0].status, status)
+  ) {
+    return null;
+  }
+
   const result = await db.query<DeviceRow>(
     `UPDATE devices d
      SET status = $3
