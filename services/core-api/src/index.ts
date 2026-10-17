@@ -5,6 +5,7 @@ import { deleteSession } from "./auth/auth.service.js";
 import { requireSession } from "./auth/auth.guard.js";
 import { createUserInvitation } from "./auth/invitation.service.js";
 import { activateInvitation } from "./auth/invitation-activation.service.js";
+import { canManageDeviceStatus } from "./device/device.permissions.js";
 
 import {
   registerDevice,
@@ -313,7 +314,7 @@ const server = createServer(async (request, response) => {
       url.endsWith("/status") &&
       method === "PATCH"
     ) {
-      if (session.role !== "owner") {
+      if (!canManageDeviceStatus(session.role)) {
         sendJson(response, 403, {
           error: "Insufficient permissions",
         });
