@@ -2,7 +2,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
 import type { Device, DeviceStatus } from "./device.types.js";
-import { canChangeDeviceStatus } from "./device-status.policy.js";
 
 interface DeviceRow {
   id: string;
