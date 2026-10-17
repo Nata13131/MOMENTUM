@@ -85,19 +85,7 @@ export async function updateDeviceStatus(
   ownerId: string,
   status: DeviceStatus,
 ): Promise<Device | null> {
-  const current = await db.query<DeviceRow>(
-    `SELECT d.id, d.name, d.user_id, d.workspace_id, d.status,
-            d.created_at, d.last_seen_at
-     FROM devices d
-     JOIN workspaces w ON w.id = d.workspace_id
-     WHERE d.id = $1 AND w.owner_id = $2`,
-    [deviceId, ownerId],
-  );
-
-  if (
-    !current.rows[0] ||
-    !canChangeDeviceStatus(current.rows[0].status, status)
-  ) {
+  if (status !== "active" && status !== "revoked") {
     return null;
   }
 
@@ -109,7 +97,8 @@ export async function updateDeviceStatus(
        AND d.workspace_id = w.id
        AND w.owner_id = $2
        AND d.status <> 'revoked'
-     RETURNING d.id, d.name, d.user_id, d.workspace_id, d.status, d.created_at, d.last_seen_at`,
+     RETURNING d.id, d.name, d.user_id, d.workspace_id, d.status,
+               d.created_at, d.last_seen_at`,
     [deviceId, ownerId, status],
   );
 
