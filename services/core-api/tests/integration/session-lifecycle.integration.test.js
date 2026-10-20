@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import "dotenv/config";
+
+assert.equal(
+  process.env.DB_NAME,
+  "momentum_test",
+  "Safety check: test must use momentum_test",
+);
+
+const { db } = await import("../../dist/db/database.js");
+const { createSession, getSession, deleteSession } = await import(
+  "../../dist/auth/auth.service.js"
+);
+
+test("session token becomes invalid after deletion", async () => {
+  const userId = randomUUID();
+  let token;
+
+  try {
+    await db.query(
+      `INSERT INTO users (id, name, role)
+       VALUES ($1, 'Session Lifecycle Test', 'owner')`,
+      [userId],
+    );
+
+    token = await createSession(userId, "owner");
+
+    const session = await getSession(token);
+    assert.equal(session?.userId, userId);
+    assert.equal(session?.role, "owner");
+
+    await deleteSession(token);
+
+    const deletedSession = await getSession(token);
+    assert.equal(deletedSession, undefined);
+  } finally {
+    if (token) {
+      await deleteSession(token);
+    }
+
+    await db.query("DELETE FROM users WHERE id = $1", [userId]);
+  }
+});
+
+test.after(async () => {
+  await db.end();
+});
