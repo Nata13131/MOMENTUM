@@ -1,3 +1,4 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -44,6 +45,37 @@ test("session token becomes invalid after deletion", async () => {
   }
 });
 
+test("inactive user session becomes invalid immediately", async () => {
+  const userId = randomUUID();
+  let token;
+
+  try {
+    await db.query(
+      `INSERT INTO users (id, name, role)
+       VALUES ($1, 'Inactive Session Test', 'owner')`,
+      [userId],
+    );
+
+    token = await createSession(userId, "owner");
+
+    const beforeDeactivation = await getSession(token);
+    assert.equal(beforeDeactivation?.userId, userId);
+
+    await db.query(
+      "UPDATE users SET active = FALSE WHERE id = $1",
+      [userId],
+    );
+
+    const afterDeactivation = await getSession(token);
+    assert.equal(afterDeactivation, undefined);
+  } finally {
+    if (token) {
+      await deleteSession(token);
+    }
+
+    await db.query("DELETE FROM users WHERE id = $1", [userId]);
+  }
+}); 
 test.after(async () => {
   await db.end();
 });
