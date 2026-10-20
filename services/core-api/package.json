@@ -1,27 +1,25 @@
 ﻿{
-    "name":  "core-api",
-    "version":  "1.0.0",
-    "description":  "MOMENTUM Core API",
-    "main":  "dist/index.js",
-    "scripts":  {
-                    "dev":  "node dist/index.js",
-                    "build":  "tsc",
-                    "start":  "node dist/index.js",
-                    "test": "npm run build && node --test tests/*.test.js"
-                },
-    "keywords":  [
-
-                 ],
-    "author":  "",
-    "license":  "ISC",
-    "type":  "module",
-    "devDependencies":  {
-                            "@types/node":  "^26.6.4",
-                            "@types/pg":  "^8.23.1",
-                            "typescript":  "^7.0.2"
-                        },
-    "dependencies":  {
-                         "dotenv":  "^18.0.6",
-                         "pg":  "^8.23.1"
-                     }
+    "name": "core-api",
+    "version": "1.0.0",
+    "description": "MOMENTUM Core API",
+    "main": "dist/index.js",
+    "scripts": {
+        "dev": "node dist/index.js",
+        "build": "tsc",
+        "start": "node dist/index.js",
+        "test": "npm run build && node --test tests/*.test.js tests/integration/*.test.js"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "type": "module",
+    "devDependencies": {
+        "@types/node": "^26.6.4",
+        "@types/pg": "^8.23.1",
+        "typescript": "^7.0.2"
+    },
+    "dependencies": {
+        "dotenv": "^18.0.6",
+        "pg": "^8.23.1"
+    }
 }
