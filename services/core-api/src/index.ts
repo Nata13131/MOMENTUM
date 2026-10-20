@@ -26,7 +26,7 @@ import {
   getWorkspaces,
 } from "./workspace/workspace.service.js";
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT ?? 3000);
 const API_VERSION = "v1";
 const MAX_BODY_SIZE = 1024 * 1024;
 
