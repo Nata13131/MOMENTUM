@@ -171,6 +171,7 @@ test("users cannot read or delete another user's workspace", async () => {
     assert.equal(listResponse.status, 200);
 
     const workspaces = await listResponse.json();
+
     assert.equal(
       workspaces.some((workspace) => workspace.id === workspaceId),
       false,
@@ -213,6 +214,95 @@ test("users cannot read or delete another user's workspace", async () => {
     await db.query(
       "DELETE FROM users WHERE id = ANY($1::uuid[])",
       [[ownerId, otherUserId]],
+    );
+  }
+});
+
+test("owner can delete their workspace and its devices are removed", async () => {
+  const ownerId = randomUUID();
+  const workspaceId = randomUUID();
+  const deviceId = randomUUID();
+
+  let ownerToken;
+
+  try {
+    await db.query(
+      `INSERT INTO users (id, name, role)
+       VALUES ($1, 'Workspace Delete Test Owner', 'owner')`,
+      [ownerId],
+    );
+
+    await db.query(
+      `INSERT INTO workspaces (id, name, type, owner_id, active)
+       VALUES ($1, 'Workspace Delete Test', 'worker', $2, TRUE)`,
+      [workspaceId, ownerId],
+    );
+
+    await db.query(
+      `INSERT INTO devices (id, name, user_id, workspace_id, status)
+       VALUES ($1, 'Workspace Delete Test Device', $2, $3, 'pending')`,
+      [deviceId, ownerId, workspaceId],
+    );
+
+    ownerToken = await createSession(ownerId, "owner");
+
+    const response = await fetch(
+      `${API_URL}/api/v1/workspaces/${workspaceId}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+        },
+      },
+    );
+
+    assert.equal(
+      response.status,
+      200,
+      "Owner should be able to delete their own workspace",
+    );
+
+    assert.deepEqual(await response.json(), { success: true });
+
+    const workspaceResult = await db.query(
+      "SELECT id FROM workspaces WHERE id = $1",
+      [workspaceId],
+    );
+
+    assert.equal(
+      workspaceResult.rowCount,
+      0,
+      "Workspace should be deleted",
+    );
+
+    const deviceResult = await db.query(
+      "SELECT id FROM devices WHERE id = $1",
+      [deviceId],
+    );
+
+    assert.equal(
+      deviceResult.rowCount,
+      0,
+      "Devices belonging to the deleted workspace should be removed",
+    );
+  } finally {
+    if (ownerToken) {
+      await deleteSession(ownerToken);
+    }
+
+    await db.query(
+      "DELETE FROM devices WHERE id = $1",
+      [deviceId],
+    );
+
+    await db.query(
+      "DELETE FROM workspaces WHERE id = $1",
+      [workspaceId],
+    );
+
+    await db.query(
+      "DELETE FROM users WHERE id = $1",
+      [ownerId],
     );
   }
 });
