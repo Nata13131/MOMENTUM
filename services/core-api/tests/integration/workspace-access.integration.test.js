@@ -126,6 +126,97 @@ test("workspace access respects user roles and ownership", async () => {
   }
 });
 
+test("users cannot read or delete another user's workspace", async () => {
+  const ownerId = randomUUID();
+  const otherUserId = randomUUID();
+  const workspaceId = randomUUID();
+
+  let ownerToken;
+  let otherUserToken;
+
+  try {
+    await db.query(
+      `INSERT INTO users (id, name, role)
+       VALUES
+         ($1, 'Workspace Isolation Owner', 'owner'),
+         ($2, 'Workspace Isolation Other User', 'owner')`,
+      [ownerId, otherUserId],
+    );
+
+    await db.query(
+      `INSERT INTO workspaces (id, name, type, owner_id, active)
+       VALUES ($1, 'Private Workspace Test', 'worker', $2, TRUE)`,
+      [workspaceId, ownerId],
+    );
+
+    ownerToken = await createSession(ownerId, "owner");
+    otherUserToken = await createSession(otherUserId, "owner");
+
+    const headers = {
+      Authorization: `Bearer ${otherUserToken}`,
+    };
+
+    const readResponse = await fetch(
+      `${API_URL}/api/v1/workspaces/${workspaceId}`,
+      { headers },
+    );
+
+    assert.equal(readResponse.status, 404);
+
+    const listResponse = await fetch(
+      `${API_URL}/api/v1/workspaces`,
+      { headers },
+    );
+
+    assert.equal(listResponse.status, 200);
+
+    const workspaces = await listResponse.json();
+    assert.equal(
+      workspaces.some((workspace) => workspace.id === workspaceId),
+      false,
+    );
+
+    const deleteResponse = await fetch(
+      `${API_URL}/api/v1/workspaces/${workspaceId}`,
+      {
+        method: "DELETE",
+        headers,
+      },
+    );
+
+    assert.equal(deleteResponse.status, 404);
+
+    const ownerReadResponse = await fetch(
+      `${API_URL}/api/v1/workspaces/${workspaceId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+        },
+      },
+    );
+
+    assert.equal(ownerReadResponse.status, 200);
+  } finally {
+    if (ownerToken) {
+      await deleteSession(ownerToken);
+    }
+
+    if (otherUserToken) {
+      await deleteSession(otherUserToken);
+    }
+
+    await db.query(
+      "DELETE FROM workspaces WHERE id = $1",
+      [workspaceId],
+    );
+
+    await db.query(
+      "DELETE FROM users WHERE id = ANY($1::uuid[])",
+      [[ownerId, otherUserId]],
+    );
+  }
+});
+
 test.after(async () => {
   await db.end();
 });
