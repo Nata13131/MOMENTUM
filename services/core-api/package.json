@@ -7,7 +7,7 @@
         "dev": "node dist/index.js",
         "build": "tsc",
         "start": "node dist/index.js",
-        "test": "npm run build && node --test tests/*.test.js tests/integration/*.test.js"
+        "test": "npm run build && node --test tests/device-status.policy.test.js tests/device.permissions.test.js tests/integration/device-registration.test.js tests/integration/device-status.integration.test.js tests/integration/session-lifecycle.integration.test.js && node tests/scripts/run-http-logout-test.js"
     },
     "keywords": [],
     "author": "",

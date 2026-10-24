@@ -19,7 +19,7 @@ test("device status endpoint rejects unauthenticated requests", async () => {
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const API_URL = "http://localhost:3000";
+const API_URL = process.env.API_URL ?? "http://localhost:3000";
 
 test("API health endpoint returns healthy status", async () => {
   const response = await fetch(`${API_URL}/health`);

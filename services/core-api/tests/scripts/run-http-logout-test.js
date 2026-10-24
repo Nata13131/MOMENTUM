@@ -1,4 +1,3 @@
-
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
@@ -61,7 +60,7 @@ async function stopProcess(child) {
 }
 
 try {
-  // Refuse to start if port 3001 already has a server.
+  // Refuse to start if port 3001 already has a responding server.
   try {
     await fetch(`${API_URL}/health`, {
       signal: AbortSignal.timeout(1000),
@@ -71,8 +70,10 @@ try {
       "Port 3001 already has a responding server. Stop it before running this test.",
     );
   } catch (error) {
-    if (error instanceof Error &&
-        error.message.includes("already has a responding server")) {
+    if (
+      error instanceof Error &&
+      error.message.includes("already has a responding server")
+    ) {
       throw error;
     }
   }
@@ -101,11 +102,16 @@ try {
 
   testProcess = spawn(
     process.execPath,
-    ["--test", "tests/integration/http-logout.integration.test.js"],
+    [
+      "--test",
+      "tests/health.test.js",
+      "tests/integration/http-logout.integration.test.js",
+    ],
     {
       env: {
         ...process.env,
         DB_NAME: "momentum_test",
+        API_URL,
       },
       stdio: "inherit",
       windowsHide: true,
