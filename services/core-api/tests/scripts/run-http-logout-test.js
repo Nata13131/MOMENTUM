@@ -106,6 +106,7 @@ try {
       "--test",
       "tests/health.test.js",
       "tests/integration/http-logout.integration.test.js",
+            "tests/integration/workspace-access.integration.test.js",
     ],
     {
       env: {
