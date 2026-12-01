@@ -3,10 +3,14 @@ import { createServer } from "node:http";
 import { login } from "./auth/auth.login.js";
 import { deleteSession } from "./auth/auth.service.js";
 import { requireSession } from "./auth/auth.guard.js";
-import { createUserInvitation } from "./auth/invitation.service.js";
+import {
+  createUserInvitation,
+  createOrganizationInvitation,
+  createOrganizationWithFirstAdminInvitation,
+} from "./auth/invitation.service.js";
 import { activateInvitation } from "./auth/invitation-activation.service.js";
-import { canManageDeviceStatus } from "./device/device.permissions.js";
 
+import { canManageDeviceStatus } from "./device/device.permissions.js";
 import {
   registerDevice,
   getDevicesForUser,
@@ -17,13 +21,26 @@ import { db } from "./db/database.js";
 
 import {
   getUserById,
+  getUserByIdForOrganizationAdmin,
   getUsers,
 } from "./user/user.service.js";
+
+import {
+  getOrganizationForMember,
+  getOrganizationsForMember,
+  getOrganizationMembers,
+} from "./organization/organization.service.js";
+
+import {
+  checkGlobalPhoneDuplicate,
+} from "./phone/phone-registry.service.js";
 
 import {
   createWorkspace,
   getWorkspaceById,
   getWorkspaces,
+  getWorkspacesForOrganization,
+  deleteWorkspaceForOrganizationAdmin,
 } from "./workspace/workspace.service.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -223,7 +240,316 @@ const server = createServer(async (request, response) => {
       });
       return;
     }
+    if (url === "/api/v1/auth/me" && method === "GET") {
+      sendJson(response, 200, {
+        userId: session.userId,
+        role: session.role,
+      });
+      return;
+    }
 
+    if (url === "/api/v1/organizations" && method === "GET") {
+      const organizations = await getOrganizationsForMember(session.userId);
+      sendJson(response, 200, organizations);
+      return;
+    }
+        // Check whether a phone number exists in the global registry.
+    if (
+      url === "/api/v1/phones/check-duplicate" &&
+      method === "POST"
+    ) {
+      let body: {
+        phone?: unknown;
+        organizationId?: unknown;
+      };
+
+      try {
+        body = (await readJsonBody(request)) as typeof body;
+      } catch (error) {
+        sendJson(
+          response,
+          error instanceof Error &&
+            error.message === "Request body too large"
+            ? 413
+            : 400,
+          { error: "Invalid request body" },
+        );
+        return;
+      }
+
+      if (
+        typeof body.phone !== "string" ||
+        typeof body.organizationId !== "string" ||
+        !body.phone.trim() ||
+        !isValidUuid(body.organizationId)
+      ) {
+        sendJson(response, 400, {
+          error: "Valid phone and organizationId are required",
+        });
+        return;
+      }
+
+      const organization = await getOrganizationForMember(
+        body.organizationId,
+        session.userId,
+      );
+
+      if (!organization) {
+        sendJson(response, 403, {
+          error: "Organization access denied",
+        });
+        return;
+      }
+
+      try {
+        const result = await checkGlobalPhoneDuplicate(body.phone);
+        sendJson(response, 200, result);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === "Invalid phone number"
+        ) {
+          sendJson(response, 400, {
+            error: "Invalid phone number",
+          });
+          return;
+        }
+
+        throw error;
+      }
+
+      return;
+    }
+    // Create an organization and invite its first administrator.
+    if (
+      url === "/api/v1/organizations" &&
+      method === "POST"
+    ) {
+      if (session.role !== "owner") {
+        sendJson(response, 403, {
+          error: "Only the Platform Owner can create organizations",
+        });
+        return;
+      }
+
+      let body: {
+        name?: string;
+        firstAdminName?: string;
+        firstAdminUsername?: unknown;
+      };
+
+      try {
+        body = (await readJsonBody(request)) as typeof body;
+      } catch (error) {
+        sendJson(
+          response,
+          error instanceof Error &&
+            error.message === "Request body too large"
+            ? 413
+            : 400,
+          { error: "Invalid request body" },
+        );
+        return;
+      }
+
+      const name = body.name?.trim();
+      const firstAdminName = body.firstAdminName?.trim();
+      const firstAdminUsername = typeof body.firstAdminUsername === "string"
+        ? body.firstAdminUsername.trim()
+        : undefined;
+
+      if (
+        !name ||
+        name.length > 255 ||
+        !firstAdminName ||
+        firstAdminName.length > 255 ||
+        (body.firstAdminUsername !== undefined &&
+          (typeof body.firstAdminUsername !== "string" ||
+            !firstAdminUsername || firstAdminUsername.length > 32))
+      ) {
+        sendJson(response, 400, {
+          error: "Valid organization name and firstAdminName are required",
+        });
+        return;
+      }
+
+      try {
+        const result =
+          await createOrganizationWithFirstAdminInvitation(
+            name,
+            firstAdminName,
+            session.userId,
+            firstAdminUsername,
+          );
+
+        sendJson(response, 201, {
+          organizationId: result.organizationId,
+          userId: result.userId,
+          username: result.username,
+          invitationCode: result.code,
+          expiresAt: result.expiresAt,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Internal server error";
+        if (message === "Platform Owner access required") {
+          sendJson(response, 403, { error: message });
+        } else if (message === "Organization name must be between 1 and 255 characters" || message === "User name must be between 1 and 255 characters" || message.startsWith("Username must be")) {
+          sendJson(response, 400, { error: message });
+        } else if (message === "Username already exists") {
+          sendJson(response, 409, { error: message });
+        } else {
+          throw error;
+        }
+      }
+      return;
+    }
+    const organizationMembersMatch = url?.match(/^\/api\/v1\/organizations\/([^/]+)\/members$/);
+    if (organizationMembersMatch && method === "GET") {
+      const organizationId = organizationMembersMatch[1];
+      if (!organizationId || !isValidUuid(organizationId)) {
+        sendJson(response, 400, { error: "Invalid organization ID" });
+        return;
+      }
+
+      try {
+        const members = await getOrganizationMembers(organizationId, session.userId);
+        sendJson(response, 200, members);
+      } catch (error) {
+        if (error instanceof Error && error.message === "Organization access denied") {
+          sendJson(response, 403, { error: "Active organization admin access required" });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    const organizationWorkspacesMatch = url?.match(/^\/api\/v1\/organizations\/([^/]+)\/workspaces$/);
+    if (organizationWorkspacesMatch) {
+      const organizationId = organizationWorkspacesMatch[1];
+      if (!organizationId || !isValidUuid(organizationId)) {
+        sendJson(response, 400, { error: "Invalid organization ID" });
+        return;
+      }
+
+      if (method === "GET") {
+        const organization = await getOrganizationForMember(organizationId, session.userId);
+        if (!organization) {
+          sendJson(response, 403, { error: "Organization access denied" });
+          return;
+        }
+        const workspaces = await getWorkspacesForOrganization(organizationId, session.userId);
+        sendJson(response, 200, workspaces);
+        return;
+      }
+
+      if (method === "POST") {
+        let body: { name?: unknown; type?: unknown; ownerId?: unknown };
+        try {
+          body = (await readJsonBody(request)) as typeof body;
+        } catch (error) {
+          sendJson(response, error instanceof Error && error.message === "Request body too large" ? 413 : 400, { error: "Invalid request body" });
+          return;
+        }
+
+        if (
+          typeof body.name !== "string" ||
+          !body.name.trim() ||
+          body.name.trim().length > 120 ||
+          (body.type !== "master" && body.type !== "worker") ||
+          typeof body.ownerId !== "string" ||
+          !isValidUuid(body.ownerId)
+        ) {
+          sendJson(response, 400, { error: "Valid name, type and ownerId are required" });
+          return;
+        }
+
+        try {
+          const workspace = await createWorkspace(
+            body.name.trim(),
+            body.type,
+            body.ownerId,
+            organizationId,
+            session.userId,
+          );
+          sendJson(response, 201, workspace);
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith("Organization access denied")) {
+            sendJson(response, 403, { error: "Active organization admin access required" });
+            return;
+          }
+          throw error;
+        }
+        return;
+      }
+    }
+    // Invite an operator to a specific organization.
+    const organizationInvitationMatch = url?.match(/^\/api\/v1\/organizations\/([^/]+)\/invitations$/);
+    if (organizationInvitationMatch && method === "POST") {
+      const organizationId = organizationInvitationMatch[1];
+      if (!organizationId) {
+        sendJson(response, 400, { error: "Invalid organization ID" });
+        return;
+      }
+      if (!isValidUuid(organizationId)) {
+        sendJson(response, 400, { error: "Invalid organization ID" });
+        return;
+      }
+
+      let body: { name?: unknown; role?: unknown; username?: unknown };
+      try {
+        body = (await readJsonBody(request)) as typeof body;
+      } catch (error) {
+        sendJson(response, error instanceof Error && error.message === "Request body too large" ? 413 : 400, { error: "Invalid request body" });
+        return;
+      }
+
+      if (body.role !== undefined && body.role !== "operator") {
+        sendJson(response, 403, { error: "Only operator invitations are allowed" });
+        return;
+      }
+      if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 255) {
+        sendJson(response, 400, { error: "Valid name is required" });
+        return;
+      }
+      if (body.username !== undefined &&
+          (typeof body.username !== "string" || !body.username.trim() || body.username.trim().length > 32)) {
+        sendJson(response, 400, { error: "Valid username is required" });
+        return;
+      }
+
+      try {
+        const invitation = await createOrganizationInvitation(
+          body.name,
+          organizationId,
+          "operator",
+          session.userId,
+          typeof body.username === "string" ? body.username.trim() : undefined,
+        );
+        sendJson(response, 201, {
+          userId: invitation.userId,
+          username: invitation.username,
+          invitationCode: invitation.code,
+          expiresAt: invitation.expiresAt,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Internal server error";
+        if (message === "Active organization admin access required") {
+          sendJson(response, 403, { error: "Active organization admin access required" });
+        } else if (message === "Organization not found or inactive") {
+          sendJson(response, 404, { error: "Organization not found or inactive" });
+        } else if (message === "Only operator invitations are allowed") {
+          sendJson(response, 403, { error: message });
+        } else if (message.startsWith("Username must be")) {
+          sendJson(response, 400, { error: message });
+        } else if (message === "Username already exists") {
+          sendJson(response, 409, { error: message });
+        } else {
+          throw error;
+        }
+      }
+      return;
+    }
     if (url === "/api/v1/auth/logout" && method === "POST") {
       const header = request.headers.authorization;
       const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -372,52 +698,31 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, device);
       return;
     }
-    // Delete a workspace owned by the current user.
+        // Delete a workspace only through its active organization administrator.
     if (
       url?.startsWith("/api/v1/workspaces/") &&
       method === "DELETE"
     ) {
-      if (
-        session.role !== "owner" &&
-        session.role !== "admin"
-      ) {
-        sendJson(response, 403, {
-          error: "Insufficient permissions",
-        });
-        return;
-      }
-
-      const workspaceId = url.slice(
-        "/api/v1/workspaces/".length,
-      );
-
+      const workspaceId = url.slice("/api/v1/workspaces/".length);
       if (!isValidUuid(workspaceId)) {
-        sendJson(response, 400, {
-          error: "Valid workspace ID is required",
-        });
+        sendJson(response, 400, { error: "Valid workspace ID is required" });
         return;
       }
 
-      const result = await db.query(
-        `DELETE FROM workspaces
-         WHERE id = $1 AND owner_id = $2`,
-        [workspaceId, session.userId],
+      const deleted = await deleteWorkspaceForOrganizationAdmin(
+        workspaceId,
+        session.userId,
       );
-
-      if (result.rowCount === 0) {
-        sendJson(response, 404, {
-          error: "Workspace not found",
-        });
+      if (!deleted) {
+        sendJson(response, 404, { error: "Workspace not found or access denied" });
         return;
       }
 
-      sendJson(response, 200, {
-        success: true,
-      });
+      sendJson(response, 200, { success: true });
       return;
     }
 
-    // Get a workspace owned by the current user.
+// Get a workspace owned by the current user.
     if (
       url?.startsWith("/api/v1/workspaces/") &&
       method === "GET"
@@ -462,25 +767,13 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    // Create a workspace.
-    if (
-      url === "/api/v1/workspaces" &&
-      method === "POST"
-    ) {
-      if (
-        session.role !== "owner" &&
-        session.role !== "admin"
-      ) {
-        sendJson(response, 403, {
-          error: "Insufficient permissions",
-        });
-        return;
-      }
-
+        // Create a workspace within an organization where the requester is an active admin.
+    if (url === "/api/v1/workspaces" && method === "POST") {
       let body: {
-        name?: string;
-        type?: "master" | "worker";
-        ownerId?: string;
+        name?: unknown;
+        type?: unknown;
+        ownerId?: unknown;
+        organizationId?: unknown;
       };
 
       try {
@@ -488,104 +781,64 @@ const server = createServer(async (request, response) => {
       } catch (error) {
         sendJson(
           response,
-          error instanceof Error &&
-            error.message === "Request body too large"
-            ? 413
-            : 400,
+          error instanceof Error && error.message === "Request body too large" ? 413 : 400,
           { error: "Invalid request body" },
         );
         return;
       }
 
-      const name = body.name?.trim();
-
       if (
-        !name ||
-        name.length > 120 ||
-        !body.type ||
-        !body.ownerId ||
-        !isValidUuid(body.ownerId)
+        typeof body.name !== "string" ||
+        !body.name.trim() ||
+        body.name.trim().length > 120 ||
+        (body.type !== "master" && body.type !== "worker") ||
+        typeof body.ownerId !== "string" ||
+        !isValidUuid(body.ownerId) ||
+        typeof body.organizationId !== "string" ||
+        !isValidUuid(body.organizationId)
       ) {
         sendJson(response, 400, {
-          error: "Valid name, type and ownerId are required",
+          error: "Valid name, type, ownerId and organizationId are required",
         });
         return;
       }
 
-      if (
-        body.type !== "master" &&
-        body.type !== "worker"
-      ) {
-        sendJson(response, 400, {
-          error: "type must be master or worker",
-        });
-        return;
+      try {
+        const workspace = await createWorkspace(
+          body.name.trim(),
+          body.type,
+          body.ownerId,
+          body.organizationId,
+          session.userId,
+        );
+        sendJson(response, 201, workspace);
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Organization access denied")) {
+          sendJson(response, 403, { error: "Active organization admin access required" });
+          return;
+        }
+        throw error;
       }
 
-      // Prevent an admin from creating a workspace for
-      // an arbitrary owner.
-      if (
-        session.role === "admin" &&
-        body.ownerId !== session.userId
-      ) {
-        sendJson(response, 403, {
-          error: "Admins can only create their own workspaces",
-        });
-        return;
-      }
-
-      const owner = await getUserById(body.ownerId);
-
-      if (!owner || !owner.active) {
-        sendJson(response, 404, {
-          error: "Owner not found or inactive",
-        });
-        return;
-      }
-
-      const workspace = await createWorkspace(
-        name,
-        body.type,
-        body.ownerId,
-      );
-
-      sendJson(response, 201, workspace);
       return;
     }
 
-    // Retrieve a user. Non-privileged users may only
-    // retrieve their own record.
-    if (
-      url?.startsWith("/api/v1/users/") &&
-      method === "GET"
-    ) {
-      const userId = url.slice(
-        "/api/v1/users/".length,
-      );
-
+    // Retrieve a user only when they are the requester, the platform owner,
+    // or a member of an organization administered by the requester.
+    if (url?.startsWith("/api/v1/users/") && method === "GET") {
+      const userId = url.slice("/api/v1/users/".length);
       if (!isValidUuid(userId)) {
-        sendJson(response, 400, {
-          error: "Valid user ID is required",
-        });
+        sendJson(response, 400, { error: "Valid user ID is required" });
         return;
       }
 
-      if (
-        session.role === "operator" &&
-        userId !== session.userId
-      ) {
-        sendJson(response, 403, {
-          error: "Insufficient permissions",
-        });
-        return;
-      }
-
-      const user = await getUserById(userId);
+      const user =
+        userId === session.userId || session.role === "owner"
+          ? await getUserById(userId)
+          : await getUserByIdForOrganizationAdmin(userId, session.userId);
 
       if (!user) {
-        sendJson(response, 404, {
-          error: "User not found",
-        });
+        sendJson(response, 404, { error: "User not found" });
         return;
       }
 
@@ -593,45 +846,33 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    // List users.
-    if (
-      url === "/api/v1/users" &&
-      method === "GET"
-    ) {
-      if (
-        session.role !== "owner" &&
-        session.role !== "admin"
-      ) {
-        sendJson(response, 403, {
-          error: "Insufficient permissions",
-        });
+    // Only the Platform Owner may list users across the platform.
+    if (url === "/api/v1/users" && method === "GET") {
+      if (session.role !== "owner") {
+        sendJson(response, 403, { error: "Platform Owner access required" });
         return;
       }
 
       const users = await getUsers();
-
       sendJson(response, 200, users);
       return;
     }
-
     // Create an inactive user and issue an invitation.
     if (
       url === "/api/v1/users" &&
       method === "POST"
     ) {
-      if (
-        session.role !== "owner" &&
-        session.role !== "admin"
-      ) {
+      if (session.role !== "owner") {
         sendJson(response, 403, {
-          error: "Insufficient permissions",
+          error: "Only the Platform Owner can invite platform administrators",
         });
         return;
       }
 
       let body: {
         name?: string;
-        role?: "owner" | "admin" | "operator";
+        role?: "admin" | "operator";
+        username?: unknown;
       };
 
       try {
@@ -649,49 +890,50 @@ const server = createServer(async (request, response) => {
       }
 
       const name = body.name?.trim();
+      const username = typeof body.username === "string" ? body.username.trim() : undefined;
 
-      if (!name || name.length > 255 || !body.role) {
+      if (!name || name.length > 255 || !body.role ||
+          (body.username !== undefined &&
+            (typeof body.username !== "string" || !username || username.length > 32))) {
         sendJson(response, 400, {
           error: "Valid name and role are required",
         });
         return;
       }
 
-      if (
-        body.role !== "owner" &&
-        body.role !== "admin" &&
-        body.role !== "operator"
-      ) {
+      if (body.role !== "admin") {
         sendJson(response, 400, {
-          error: "role must be owner, admin or operator",
+          error: "Only platform admin invitations are allowed here",
         });
         return;
       }
 
-      // Admins can only invite operators.
-      if (
-        session.role === "admin" &&
-        body.role !== "operator"
-      ) {
-        sendJson(response, 403, {
-          error: "Admins can only invite operators",
+      try {
+        const invitation = await createUserInvitation(
+          name,
+          body.role,
+          session.userId,
+          username,
+        );
+
+        // Return the code only at creation time.
+        // Deliver it securely to the intended recipient.
+        sendJson(response, 201, {
+          userId: invitation.userId,
+          username: invitation.username,
+          invitationCode: invitation.code,
+          expiresAt: invitation.expiresAt,
         });
-        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Internal server error";
+        if (message.startsWith("Username must be")) {
+          sendJson(response, 400, { error: message });
+        } else if (message === "Username already exists") {
+          sendJson(response, 409, { error: message });
+        } else {
+          throw error;
+        }
       }
-
-      const invitation = await createUserInvitation(
-        name,
-        body.role,
-        session.userId,
-      );
-
-      // Return the code only at creation time.
-      // Deliver it securely to the intended recipient.
-      sendJson(response, 201, {
-        userId: invitation.userId,
-        invitationCode: invitation.code,
-        expiresAt: invitation.expiresAt,
-      });
       return;
     }
 
@@ -720,7 +962,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(
     `MOMENTUM Core API running on http://localhost:${PORT}`,
   );

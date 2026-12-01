@@ -1,0 +1,126 @@
+﻿using Android.App;
+using Android.Service.Notification;
+using Android.Util;
+using System;
+
+namespace Momentum.AndroidBridge;
+
+[Service(
+    Name = "com.companyname.Momentum.AndroidBridge.WhatsAppNotificationListener",
+    Permission = "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+    Exported = true)]
+[IntentFilter(new[] { "android.service.notification.NotificationListenerService" })]
+public class WhatsAppNotificationListener : NotificationListenerService
+{
+    private const string Tag = "MOMENTUM_WA_LISTENER";
+
+    public override void OnListenerConnected()
+{
+    base.OnListenerConnected();
+    Log.Info(Tag, "Notification listener connected.");
+
+    var activeNotifications = GetActiveNotifications();
+
+    Log.Info(
+        Tag,
+        $"Active notifications count: {activeNotifications?.Length ?? 0}");
+
+    if (activeNotifications == null)
+        return;
+
+    foreach (var active in activeNotifications)
+    {
+        if (active == null)
+            continue;
+
+        var actions = active.Notification?.Actions;
+
+        Log.Info(
+            Tag,
+            $"ACTIVE NOTIFICATION: Package={active.PackageName}, " +
+            $"Id={active.Id}, Actions={actions?.Count ?? 0}");
+
+        if (!string.Equals(
+            active.PackageName,
+            "com.whatsapp",
+            StringComparison.Ordinal))
+        {
+            continue;
+        }
+
+        Log.Info(Tag, "Active WhatsApp notification found.");
+
+        if (actions == null)
+            continue;
+
+        foreach (var action in actions)
+        {
+            var remoteInputs = action.GetRemoteInputs();
+
+            if (remoteInputs == null)
+                continue;
+
+            foreach (var remoteInput in remoteInputs)
+            {
+                Log.Info(
+                    Tag,
+                    $"Active RemoteInput found. Action={action.Title}, " +
+                    $"ResultKey={remoteInput.ResultKey}, " +
+                    $"FreeForm={remoteInput.AllowFreeFormInput}");
+            }
+        }
+    }
+}
+public override void OnNotificationPosted(StatusBarNotification? sbn)
+    {
+        base.OnNotificationPosted(sbn);
+        Log.Info(Tag, "OnNotificationPosted CALLBACK RECEIVED");
+
+        if (sbn == null ||
+            !string.Equals(sbn.PackageName, "com.whatsapp", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var notification = sbn.Notification;
+        var extras = notification?.Extras;
+        var title = extras?.GetCharSequence("android.title")?.ToString();
+        var text = extras?.GetCharSequence("android.text")?.ToString();
+
+        var actions = notification?.Actions;
+        var actionCount = actions?.Count ?? 0;
+        var remoteInputCount = 0;
+
+        Log.Info(
+            Tag,
+            $"WhatsApp notification. TitlePresent={!string.IsNullOrWhiteSpace(title)}, " +
+            $"TextPresent={!string.IsNullOrWhiteSpace(text)}, " +
+            $"TextLength={text?.Length ?? 0}, Actions={actionCount}");
+
+        if (actions == null)
+            return;
+
+        foreach (var action in actions)
+        {
+            var remoteInputs = action.GetRemoteInputs();
+
+            if (remoteInputs == null)
+                continue;
+
+            foreach (var remoteInput in remoteInputs)
+            {
+                remoteInputCount++;
+
+                Log.Info(
+                    Tag,
+                    $"RemoteInput found. Action={action.Title}, " +
+                    $"ResultKey={remoteInput.ResultKey}, " +
+                    $"FreeForm={remoteInput.AllowFreeFormInput}");
+            }
+        }
+
+        Log.Info(Tag, $"RemoteInput total: {remoteInputCount}");
+    }
+}
+
+

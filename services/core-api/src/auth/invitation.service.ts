@@ -1,64 +1,71 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { PoolClient } from "pg";
+$ErrorActionPreference = "Stop"
 
-import { db } from "../db/database.js";
-import { createUser } from "../user/user.service.js";
-import type { UserRole } from "../user/user.types.js";
+$file = "C:\MOMENTUM\services\core-api\src\auth\invitation.service.ts"
 
-const INVITATION_DURATION_MS = 30 * 60 * 1000;
+$content = [System.IO.File]::ReadAllText($file)
 
-export interface CreatedInvitation {
+$oldType = @'
+): Promise<{
+  organizationId: string;
   userId: string;
   code: string;
   expiresAt: string;
-}
+}> {
+'@
 
-function hashCode(code: string): string {
-  return createHash("sha256").update(code).digest("hex");
-}
+$newType = @'
+): Promise<{
+  organizationId: string;
+  userId: string;
+  username: string;
+  code: string;
+  expiresAt: string;
+}> {
+'@
 
-export async function createUserInvitation(
-  name: string,
-  role: UserRole,
-  createdBy: string,
-): Promise<CreatedInvitation> {
-  const client: PoolClient = await db.connect();
-
-  try {
-    await client.query("BEGIN");
-
-    const user = await createUser(name, role, false, client);
-    const code = randomBytes(32).toString("base64url");
-    const codeHash = hashCode(code);
-    const expiresAt = new Date(
-      Date.now() + INVITATION_DURATION_MS,
-    );
-
-    await client.query(
-      `
-        INSERT INTO user_invitations (
-          id,
-          user_id,
-          code_hash,
-          expires_at,
-          created_by
-        )
-        VALUES ($1, $2, $3, $4, $5)
-      `,
-      [randomUUID(), user.id, codeHash, expiresAt, createdBy],
-    );
-
-    await client.query("COMMIT");
-
+$oldReturn = @'
     return {
+      organizationId,
       userId: user.id,
-      code,
-      expiresAt: expiresAt.toISOString(),
+      code: invitation.code,
+      expiresAt: invitation.expiresAt.toISOString(),
     };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+'@
+
+$newReturn = @'
+    return {
+      organizationId,
+      userId: user.id,
+      username: user.username,
+      code: invitation.code,
+      expiresAt: invitation.expiresAt.toISOString(),
+    };
+'@
+
+$typeCount = ([regex]::Matches($content, [regex]::Escape($oldType))).Count
+$returnCount = ([regex]::Matches($content, [regex]::Escape($oldReturn))).Count
+
+if ($typeCount -ne 1 -or $returnCount -ne 1) {
+    Write-Host "SAFETY STOP: expected exactly one match for each replacement." -ForegroundColor Red
+    Write-Host "Type matches: $typeCount"
+    Write-Host "Return matches: $returnCount"
+    Write-Host "No file was changed."
+    exit 1
 }
+
+$backup = "$file.backup_username_fix_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
+
+Copy-Item -LiteralPath $file -Destination $backup
+
+$content = $content.Replace($oldType, $newType)
+$content = $content.Replace($oldReturn, $newReturn)
+
+[System.IO.File]::WriteAllText(
+    $file,
+    $content,
+    [System.Text.UTF8Encoding]::new($false)
+)
+
+Write-Host "BACKUP CREATED: $backup" -ForegroundColor Green
+Write-Host "UPDATED: invitation.service.ts" -ForegroundColor Green
+Write-Host "USERNAME TYPE FIX COMPLETE" -ForegroundColor Greenз

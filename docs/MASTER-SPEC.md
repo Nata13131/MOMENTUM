@@ -206,53 +206,46 @@ MASTER permissions must not automatically grant access to employee relationship 
 
 ---
 
-# 7. WHATSAPP
+# 7. WHATSAPP AND ANDROID ENVIRONMENTS
 
-Each Workspace supports a minimum of four WhatsApp accounts.
+## 7.1 Product requirements
 
-Example:
+Each operator Workspace must support at least four independent original WhatsApp accounts. Additional accounts may be added when supported by the approved architecture and resource limits.
 
-```text
-Workspace
-│
-├── WhatsApp 01
-├── WhatsApp 02
-├── WhatsApp 03
-├── WhatsApp 04
-└── + Add WhatsApp
-```
+The operator works through the unified MOMENTUM interface. WhatsApp Web and separate Edge/Chrome windows or browser profiles are explicitly excluded as the WhatsApp integration approach.
 
-The system must support adding additional accounts:
+Each account must keep its own authorization/session and account context. Contacts, conversations, events and other data must retain the originating account ID and must not be merged accidentally. The operator must be able to switch between their authorized accounts within MOMENTUM.
 
-* WhatsApp 05
-* WhatsApp 06
-* WhatsApp 07
-* etc.
+## 7.2 Android application environment
 
-Each WhatsApp account remains logically independent.
+The current candidate architecture is a server-hosted Android environment controlled through a protected remote screen embedded in the MOMENTUM interface. The operator manually installs the original Android application and completes sign-in inside that environment.
 
-Each account has:
+The design must not assume that one Android environment automatically equals one WhatsApp account, or that four accounts can safely share one environment. The mapping between Workspace, Android environments and WhatsApp accounts must be explicitly designed and verified in a test pilot before implementation is declared ready.
 
-* account identity
-* phone number
-* contacts
-* message history
-* connection state
+The following are requirements, not currently implemented or verified capabilities:
+- create, open, stop and restart an operator-owned Android environment;
+- preserve its application data and sessions on persistent storage;
+- show the protected remote screen inside MOMENTUM;
+- enforce ownership and organization boundaries on every server request;
+- provide a safe, explicit deletion flow with a recovery period defined separately.
 
-The Workspace provides fast switching between WhatsApp accounts.
+## 7.3 Authorization and safety boundaries
 
-Messages and contacts must always retain their originating account context.
+The operator manually enters their own phone number and verification code inside the original Android application. MOMENTUM must not request these values in its own forms, store them in its database or logs, intercept SMS or calls, record screen content or keyboard input, or automate registration, sign-in or message sending.
 
-The platform must use supported and permitted WhatsApp integration mechanisms.
+Before a pilot, verify compatibility of the original application with the selected Android image and review the applicable service terms. No compatibility or permission is assumed in advance.
 
-MOMENTUM must not implement:
+MOMENTUM must not implement account cloning, anti-ban or anti-fraud bypass, rate-limit bypass, mass registration or restriction evasion.
 
-* account cloning
-* anti-ban bypass
-* anti-fraud bypass
-* rate-limit bypass
-* mass registration
-* restriction evasion
+## 7.4 Isolation
+
+Every Android environment must be bound to the appropriate organization, Workspace and owner. Server-side authorization must be checked for every operation and remote-screen session.
+
+An operator may access only their own environments and accounts. An organization administrator may manage organization membership and technical environment status but does not automatically receive the operator's screen, files, application content or credentials. MASTER may administer technical resources without receiving relationship content.
+
+## 7.5 Implementation status
+
+The Android environment manager, remote-screen streaming and server deployment are not implemented merely because these requirements are documented. They must be built and verified separately. A successful desktop build does not prove that WhatsApp integration works.
 
 ---
 

@@ -1,32 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
 import "dotenv/config";
 
-test("owner cannot register a device in another owner's workspace", async () => {
-  assert.equal(
-    process.env.DB_NAME,
-    "momentum_test",
-    "Safety check: test must use momentum_test",
-  );
+assert.equal(
+  process.env.DB_NAME,
+  "momentum_test",
+  "Safety check: test must use momentum_test",
+);
 
-  const db = new Pool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    database: process.env.DB_NAME,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-  });
+const { db } = await import("../../dist/db/database.js");
+const { registerDevice } = await import("../../dist/device/device.service.js");
 
+test("owner cannot register a device in another organization's workspace", async () => {
   const ownerA = randomUUID();
   const ownerB = randomUUID();
-  const workspaceA = randomUUID();
+  const organizationA = randomUUID();
+  const organizationB = randomUUID();
   const workspaceB = randomUUID();
 
   try {
-    await db.query("BEGIN");
-
     await db.query(
       `INSERT INTO users (id, name, role)
        VALUES ($1, 'Test Owner A', 'owner'),
@@ -35,52 +28,49 @@ test("owner cannot register a device in another owner's workspace", async () => 
     );
 
     await db.query(
-      `INSERT INTO workspaces (id, name, type, owner_id)
-       VALUES ($1, 'Workspace A', 'worker', $2),
-              ($3, 'Workspace B', 'worker', $4)`,
-      [workspaceA, ownerA, workspaceB, ownerB],
+      `INSERT INTO organizations (id, name, active)
+       VALUES ($1, 'Device Registration Org A', TRUE),
+              ($2, 'Device Registration Org B', TRUE)`,
+      [organizationA, organizationB],
     );
 
-    const result = await db.query(
-      `INSERT INTO devices (name, user_id, workspace_id, status)
-       SELECT $1, $2, w.id, 'pending'
-       FROM workspaces w
-       WHERE w.id = $3
-         AND w.owner_id = $2
-         AND w.active = TRUE
-         AND w.type = 'worker'
-       RETURNING id`,
-      ["Isolation test device", ownerA, workspaceB],
+    await db.query(
+      `INSERT INTO organization_members (organization_id, user_id, role, active)
+       VALUES ($1, $2, 'admin', TRUE),
+              ($3, $4, 'admin', TRUE)`,
+      [organizationA, ownerA, organizationB, ownerB],
     );
 
-    assert.equal(result.rowCount, 0);
+    await db.query(
+      `INSERT INTO workspaces (id, name, type, owner_id, organization_id)
+       VALUES ($1, 'Workspace B', 'worker', $2, $3)`,
+      [workspaceB, ownerB, organizationB],
+    );
+
+    await assert.rejects(
+      registerDevice("Isolation test device", ownerA, workspaceB),
+      /Workspace not found or access denied/,
+    );
   } finally {
-    await db.query("ROLLBACK").catch(() => {});
-    await db.end();
+    await db.query("DELETE FROM devices WHERE user_id = ANY($1::uuid[])", [[ownerA, ownerB]]);
+    await db.query("DELETE FROM workspaces WHERE id = $1", [workspaceB]);
+    await db.query(
+      "DELETE FROM organizations WHERE id = ANY($1::uuid[])",
+      [[organizationA, organizationB]],
+    );
+    await db.query(
+      "DELETE FROM users WHERE id = ANY($1::uuid[])",
+      [[ownerA, ownerB]],
+    );
   }
 });
 
-test("owner can register a device in their own workspace", async () => {
-  assert.equal(
-    process.env.DB_NAME,
-    "momentum_test",
-    "Safety check: test must use momentum_test",
-  );
-
-  const db = new Pool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    database: process.env.DB_NAME,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-  });
-
+test("owner can register a device in their own organization workspace", async () => {
   const ownerId = randomUUID();
+  const organizationId = randomUUID();
   const workspaceId = randomUUID();
 
   try {
-    await db.query("BEGIN");
-
     await db.query(
       `INSERT INTO users (id, name, role)
        VALUES ($1, 'Test Owner', 'owner')`,
@@ -88,29 +78,41 @@ test("owner can register a device in their own workspace", async () => {
     );
 
     await db.query(
-      `INSERT INTO workspaces (id, name, type, owner_id)
-       VALUES ($1, 'Owner Workspace', 'worker', $2)`,
-      [workspaceId, ownerId],
+      `INSERT INTO organizations (id, name, active)
+       VALUES ($1, 'Device Registration Owner Org', TRUE)`,
+      [organizationId],
     );
 
-    const result = await db.query(
-      `INSERT INTO devices (name, user_id, workspace_id, status)
-       SELECT $1, $2, w.id, 'pending'
-       FROM workspaces w
-       WHERE w.id = $3
-         AND w.owner_id = $2
-         AND w.active = TRUE
-         AND w.type = 'worker'
-       RETURNING id, user_id, workspace_id, status`,
-      ["Own workspace test device", ownerId, workspaceId],
+    await db.query(
+      `INSERT INTO organization_members (organization_id, user_id, role, active)
+       VALUES ($1, $2, 'admin', TRUE)`,
+      [organizationId, ownerId],
     );
 
-    assert.equal(result.rowCount, 1);
-    assert.equal(result.rows[0].user_id, ownerId);
-    assert.equal(result.rows[0].workspace_id, workspaceId);
-    assert.equal(result.rows[0].status, "pending");
+    await db.query(
+      `INSERT INTO workspaces (id, name, type, owner_id, organization_id)
+       VALUES ($1, 'Owner Workspace', 'worker', $2, $3)`,
+      [workspaceId, ownerId, organizationId],
+    );
+
+    const device = await registerDevice(
+      "Own workspace test device",
+      ownerId,
+      workspaceId,
+    );
+
+    assert.equal(device.userId, ownerId);
+    assert.equal(device.workspaceId, workspaceId);
+    assert.equal(device.status, "pending");
+
+    await db.query("DELETE FROM devices WHERE id = $1", [device.id]);
   } finally {
-    await db.query("ROLLBACK").catch(() => {});
-    await db.end();
+    await db.query("DELETE FROM workspaces WHERE id = $1", [workspaceId]);
+    await db.query("DELETE FROM organizations WHERE id = $1", [organizationId]);
+    await db.query("DELETE FROM users WHERE id = $1", [ownerId]);
   }
+});
+
+test.after(async () => {
+  await db.end();
 });

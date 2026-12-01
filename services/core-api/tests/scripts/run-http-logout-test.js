@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
@@ -107,6 +108,8 @@ try {
       "tests/health.test.js",
       "tests/integration/http-logout.integration.test.js",
             "tests/integration/workspace-access.integration.test.js",
+      "tests/integration/organization-invitations.integration.test.js",
+      "tests/integration/phone-registry.integration.test.js",
     ],
     {
       env: {

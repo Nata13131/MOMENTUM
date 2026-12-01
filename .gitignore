@@ -47,3 +47,29 @@ storage/
 backups/
 src/index.ts.backup
 /services/core-api/src/index.ts.backup
+
+# Local Android tools
+tools/android-sdk/
+tools/jdk/
+
+# Backup files
+*.bak
+*.backup*
+*.before-*
+
+# Temporary artifacts
+/cd
+/div
+/p
+/span
+/android-test.png
+/services/core-api/index-diff.txt
+
+# Android build output
+apps/**/bin/
+apps/**/obj/
+apps/**/backup/
+apps/**/*.bak
+apps/**/*.backup*
+apps/**/*.recovery-*
+apps/**/*.log

@@ -1,0 +1,1702 @@
+﻿using Android.App;
+using Android.Content;
+using Android.OS;
+using Android.Widget;
+using Android.Net;
+using Android.Graphics;
+using Android.Graphics.Drawables;
+using Android.Views;
+using Android.Text;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using AndroidUri = Android.Net.Uri;
+
+namespace Momentum.AndroidBridge;
+
+[Activity(
+    Label = "@string/app_name",
+    MainLauncher = true,
+    Exported = true,
+    LaunchMode = Android.Content.PM.LaunchMode.SingleTop)]
+[IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "*/*")]
+[IntentFilter(new[] { Intent.ActionSendMultiple }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "*/*")]
+public class MainActivity : Activity
+{
+    private AndroidFileStore? _fileStore;
+    private CoreApiClient? _coreApiClient;
+    private AuthTokenStore? _authTokenStore;
+    private TextView? _loginStatusText;
+    private bool _isAuthenticated;
+    private string _currentUserRole = string.Empty;
+    private readonly List<OrganizationDto> _organizations = new();
+    private readonly List<WorkspaceDto> _workspaces = new();
+
+    private LinearLayout? _accountCardsContainer;
+    private LinearLayout? _mainContentContainer;
+    private LinearLayout? _navigationContainer;
+    private TextView? _statusText;
+
+    private TextView? _outgoingPathText;
+    private LinearLayout? _incomingFilesContainer;
+    private LinearLayout? _outgoingFilesContainer;
+
+    private string _selectedAccountId = "wa1";
+    private string _currentSection = "chats";
+
+    private readonly List<AccountSlot> _accounts = new()
+    {
+        new AccountSlot("wa1", "WhatsApp 1"),
+        new AccountSlot("wa2", "WhatsApp 2"),
+        new AccountSlot("wa3", "WhatsApp 3"),
+        new AccountSlot("wa4", "WhatsApp 4")
+    };
+
+    private static readonly Color BackgroundColor = Color.ParseColor("#101010");
+    private static readonly Color SurfaceColor = Color.ParseColor("#201D18");
+    private static readonly Color GoldColor = Color.ParseColor("#D8B66A");
+    private static readonly Color MainTextColor = Color.ParseColor("#F3E9D4");
+    private static readonly Color SecondaryTextColor = Color.ParseColor("#AAA49A");
+    private static readonly Color BorderColor = Color.ParseColor("#45413A");
+
+    protected override void OnCreate(Bundle? savedInstanceState)
+    {
+        RequestWindowFeature(WindowFeatures.NoTitle);
+        base.OnCreate(savedInstanceState);
+
+        Window?.SetStatusBarColor(BackgroundColor);
+        Window?.SetNavigationBarColor(BackgroundColor);
+
+        _fileStore = new AndroidFileStore(this);
+        _fileStore.EnsureDirectories();
+
+        _coreApiClient = new CoreApiClient();
+        _authTokenStore = new AuthTokenStore(this);
+
+        _ = InitializeSessionAsync();
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+
+        if (intent != null)
+        {
+            SetIntent(intent, CurrentCaller);
+            if (_isAuthenticated)
+                HandleIncomingShare(intent);
+        }
+    }
+
+    // ---------------------------------------------------------
+    // AUTHENTICATION AND SESSION
+    // ---------------------------------------------------------
+
+    private async Task InitializeSessionAsync()
+    {
+        string? token;
+        try
+        {
+            token = _authTokenStore?.ReadToken();
+        }
+        catch (Exception)
+        {
+            BuildLoginScreen("Не удалось прочитать сохранённую сессию. Войдите снова.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            BuildLoginScreen();
+            return;
+        }
+
+        try
+        {
+            await LoadSessionDataAsync(token);
+            _isAuthenticated = true;
+            BuildWorkspaceScreen();
+            SetStatus($"Сессия восстановлена. Организаций: {_organizations.Count}; рабочих пространств: {_workspaces.Count}.");
+            HandleIncomingShare(Intent);
+        }
+        catch (CoreApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _authTokenStore?.ClearToken();
+            BuildLoginScreen("Сессия завершилась. Войдите снова.");
+        }
+        catch (Exception)
+        {
+            // Keep the encrypted token. A temporary network failure must not log the operator out.
+            BuildLoginScreen("Не удалось связаться с Core API. Проверьте, что сервер запущен и USB-туннель активен.");
+        }
+    }
+
+    private void BuildLoginScreen(string? message = null)
+    {
+        _isAuthenticated = false;
+        _loginStatusText = null;
+        _statusText = null;
+        _mainContentContainer = null;
+        _navigationContainer = null;
+        _accountCardsContainer = null;
+        _incomingFilesContainer = null;
+        _outgoingFilesContainer = null;
+        _outgoingPathText = null;
+
+        var root = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        root.SetBackgroundColor(BackgroundColor);
+
+        var scroll = new ScrollView(this)
+        {
+            FillViewport = true
+        };
+
+        var content = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        content.SetGravity(GravityFlags.CenterHorizontal);
+        content.SetPadding(Dp(24), Dp(48), Dp(24), Dp(32));
+
+        AddText(content, "MOMENTUM", 30, "#D8B66A", true, Dp(24), Dp(8));
+        AddText(content, "Твоё рабочее пространство", 14, "#AAA49A", false, 0, Dp(28));
+
+        var panel = CreatePanel();
+        panel.SetPadding(Dp(18), Dp(20), Dp(18), Dp(18));
+        panel.AddView(CreateText("Вход в аккаунт", 20, "#F3E9D4", true));
+        panel.AddView(
+            CreateText("Введите UUID пользователя и пароль MOMENTUM.", 12, "#AAA49A"),
+            WithMargins(0, Dp(7), 0, Dp(16)));
+
+        var savedCredentials = _authTokenStore?.ReadCredentials();
+        var userIdInput = CreateLoginInput("UUID пользователя", false);
+        userIdInput.Text = savedCredentials?.UserId ?? string.Empty;
+        panel.AddView(userIdInput, WithMargins(0, 0, 0, Dp(12)));
+
+        var passwordInput = CreateLoginInput("Пароль", true);
+        passwordInput.Text = savedCredentials?.Password ?? string.Empty;
+        var rememberMeCheckBox = new CheckBox(this)
+        {
+            Text = "Запомнить меня",
+            Checked = savedCredentials.HasValue
+        };
+        panel.AddView(passwordInput, WithMargins(0, 0, 0, Dp(14)));
+        rememberMeCheckBox.SetTextColor(SecondaryTextColor);
+        panel.AddView(rememberMeCheckBox, WithMargins(0, 0, 0, Dp(14)));
+
+        var loginButton = CreateText("ВОЙТИ", 15, "#D8B66A", true);
+        loginButton.Gravity = GravityFlags.Center;
+        loginButton.SetPadding(Dp(12), Dp(14), Dp(12), Dp(14));
+        loginButton.Background = RoundedBackground("#302719", "#D8B66A", 12);
+        loginButton.Click += async (_, _) =>
+        {
+            await LoginAndLoadAsync(
+                userIdInput.Text?.Trim() ?? string.Empty,
+                passwordInput.Text ?? string.Empty,
+                rememberMeCheckBox.Checked,
+                loginButton);
+        };
+        panel.AddView(loginButton, WithMargins(0, Dp(4), 0, 0));
+
+        var activateInvitationButton = CreateText("АКТИВИРОВАТЬ ПРИГЛАШЕНИЕ", 13, "#D8B66A", true);
+        activateInvitationButton.Gravity = GravityFlags.Center;
+        activateInvitationButton.SetPadding(Dp(12), Dp(12), Dp(12), Dp(12));
+        activateInvitationButton.Background = RoundedBackground("#171614", "#51432A", 12);
+        activateInvitationButton.Click += (_, _) => ShowInvitationActivationDialog();
+        panel.AddView(activateInvitationButton, WithMargins(0, Dp(10), 0, 0));
+
+        _loginStatusText = CreateText(message ?? "Подключитесь к MOMENTUM Core API.", 12, "#AAA49A");
+        _loginStatusText.SetPadding(Dp(4), Dp(14), Dp(4), Dp(4));
+        panel.AddView(_loginStatusText);
+
+        content.AddView(panel, WithMargins(0, 0, 0, Dp(12)));
+        scroll.AddView(content);
+        root.AddView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.MatchParent));
+
+        SetContentView(root);
+    }
+
+    private EditText CreateLoginInput(string hint, bool isPassword)
+    {
+        var input = new EditText(this)
+        {
+            Hint = hint,
+            InputType = isPassword
+                ? InputTypes.ClassText | InputTypes.TextVariationPassword
+                : InputTypes.ClassText
+        };
+        input.SetSingleLine(true);
+        input.SetTextColor(MainTextColor);
+        input.SetHintTextColor(SecondaryTextColor);
+        input.SetPadding(Dp(12), Dp(11), Dp(12), Dp(11));
+        input.Background = RoundedBackground("#171614", "#51432A", 10);
+        return input;
+    }
+
+    private void ShowInvitationActivationDialog()
+    {
+        var form = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        form.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
+
+        var codeInput = CreateLoginInput("Код приглашения", false);
+        var passwordInput = CreateLoginInput("Новый пароль (минимум 12 символов)", true);
+        var repeatPasswordInput = CreateLoginInput("Повторите пароль", true);
+
+        form.AddView(codeInput, WithMargins(0, 0, 0, Dp(10)));
+        form.AddView(passwordInput, WithMargins(0, 0, 0, Dp(10)));
+        form.AddView(repeatPasswordInput, WithMargins(0, 0, 0, Dp(10)));
+
+        var dialog = new AlertDialog.Builder(this)
+            .SetTitle("Активация приглашения")
+            .SetView(form)
+            .SetNegativeButton("Отмена", (sender, args) => { })
+            .SetPositiveButton("Активировать", (sender, args) => { })
+            .Create();
+
+        dialog.Show();
+
+        var activateButton = dialog.GetButton((int)DialogButtonType.Positive);
+        
+
+        activateButton.Click += async (_, _) =>
+        {
+            var code = codeInput.Text?.Trim() ?? string.Empty;
+            var password = passwordInput.Text ?? string.Empty;
+            var repeatPassword = repeatPasswordInput.Text ?? string.Empty;
+
+            if (string.IsNullOrWhiteSpace(code) ||
+                string.IsNullOrWhiteSpace(password) ||
+                string.IsNullOrWhiteSpace(repeatPassword))
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage("Заполните все поля.")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                return;
+            }
+
+            if (password.Length < 12)
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage("Пароль должен содержать минимум 12 символов.")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                return;
+            }
+
+            if (password != repeatPassword)
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage("Пароли не совпадают.")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                return;
+            }
+
+            if (_coreApiClient == null)
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage("Core API не инициализирован.")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                return;
+            }
+
+            activateButton.Enabled = false;
+
+            try
+            {
+                var result = await _coreApiClient.ActivateInvitationAsync(code, password);
+
+                if (result.Success)
+                {
+                    dialog.Dismiss();
+
+                    new AlertDialog.Builder(this)
+                        .SetTitle("Аккаунт активирован")
+                        .SetMessage("Приглашение успешно активировано. Теперь вы можете войти в MOMENTUM.")
+                        .SetPositiveButton("ОК", (sender, args) =>
+                        {
+                            BuildLoginScreen("Аккаунт активирован. Теперь войдите.");
+                        })
+                        .Show();
+                }
+                else
+                {
+                    new AlertDialog.Builder(this)
+                        .SetMessage(result.Message ?? "Не удалось активировать приглашение.")
+                        .SetPositiveButton("ОК", (s, e) => { })
+                        .Show();
+                    activateButton.Enabled = true;
+                }
+            }
+            catch (CoreApiException ex)
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage($"Ошибка активации: {ex.Message}")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                activateButton.Enabled = true;
+            }
+            catch (Exception ex)
+            {
+                new AlertDialog.Builder(this)
+                    .SetMessage($"Не удалось подключиться: {ex.Message}")
+                    .SetPositiveButton("ОК", (s, e) => { })
+                    .Show();
+                activateButton.Enabled = true;
+            }
+        };
+    }
+    private async Task LoginAndLoadAsync(string userId, string password, bool rememberMe, TextView loginButton)
+    {
+        if (_coreApiClient == null || _authTokenStore == null)
+        {
+            SetLoginStatus("Компоненты авторизации не инициализированы.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(password))
+        {
+            SetLoginStatus("Введите UUID пользователя и пароль.");
+            return;
+        }
+
+        loginButton.Enabled = false;
+        SetLoginStatus("Проверяем данные и загружаем рабочие пространства...");
+
+        try
+        {
+            var token = await _coreApiClient.LoginAsync(userId, password);
+            await LoadSessionDataAsync(token);
+            _authTokenStore.SaveToken(token);
+            if (rememberMe)
+                _authTokenStore.SaveCredentials(userId, password);
+            else
+                _authTokenStore.ClearCredentials();
+
+            _isAuthenticated = true;
+            BuildWorkspaceScreen();
+            SetStatus($"Вход выполнен. Организаций: {_organizations.Count}; рабочих пространств: {_workspaces.Count}.");
+            HandleIncomingShare(Intent);
+        }
+        catch (CoreApiException ex)
+        {
+            SetLoginStatus($"Ошибка входа: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            SetLoginStatus($"Не удалось подключиться: {ex.Message}");
+        }
+        finally
+        {
+            loginButton.Enabled = true;
+        }
+    }
+
+    private async Task LoadSessionDataAsync(string token)
+    {
+        if (_coreApiClient == null)
+            throw new InvalidOperationException("Core API client is not initialized.");
+
+        var organizations = await _coreApiClient.GetOrganizationsAsync(token);
+        var organizationWorkspaces = new List<WorkspaceDto>();
+
+        foreach (var organization in organizations)
+        {
+            if (!organization.Active)
+                continue;
+
+            var items = await _coreApiClient.GetOrganizationWorkspacesAsync(organization.Id, token);
+            foreach (var item in items)
+                AddWorkspaceIfMissing(organizationWorkspaces, item);
+        }
+
+        var personalWorkspaces = await _coreApiClient.GetWorkspacesAsync(token);
+        foreach (var item in personalWorkspaces)
+            AddWorkspaceIfMissing(organizationWorkspaces, item);
+
+        _organizations.Clear();
+        foreach (var organization in organizations)
+        {
+            if (organization.Active)
+                _organizations.Add(organization);
+        }
+
+        _workspaces.Clear();
+        _workspaces.AddRange(organizationWorkspaces);
+    }
+
+    private static void AddWorkspaceIfMissing(List<WorkspaceDto> destination, WorkspaceDto candidate)
+    {
+        foreach (var existing in destination)
+        {
+            if (string.Equals(existing.Id, candidate.Id, StringComparison.Ordinal))
+                return;
+        }
+
+        if (candidate.Active)
+            destination.Add(candidate);
+    }
+
+    private void SetLoginStatus(string message)
+    {
+        if (_loginStatusText != null)
+            _loginStatusText.Text = message;
+    }
+
+    private void Logout()
+    {
+        _authTokenStore?.ClearToken();
+        _isAuthenticated = false;
+        _organizations.Clear();
+        _workspaces.Clear();
+        BuildLoginScreen("Вы вышли из аккаунта. Для продолжения войдите снова.");
+    }
+
+    // ---------------------------------------------------------
+    // MAIN WORKSPACE
+    // ---------------------------------------------------------
+
+    private void BuildWorkspaceScreen()
+    {
+        // Mobile-first MOMENTUM shell: header, scrollable workspace, fixed bottom navigation.
+        var root = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        root.SetBackgroundColor(BackgroundColor);
+
+        // Unified brand header
+        var header = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        header.SetGravity(GravityFlags.CenterVertical);
+        header.SetPadding(Dp(18), Dp(15), Dp(18), Dp(13));
+        header.SetBackgroundColor(Color.ParseColor("#12110F"));
+
+        var brand = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        brand.AddView(CreateText("MOMENTUM", 21, "#D8B66A", true));
+        brand.AddView(
+            CreateText("МОБИЛЬНОЕ РАБОЧЕЕ ПРОСТРАНСТВО", 9, "#AAA49A"),
+            WithMargins(0, Dp(2), 0, 0));
+
+        header.AddView(
+            brand,
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+
+        var statusBadge = CreateText("●  ACTIVE", 10, "#D8B66A", true);
+        statusBadge.SetPadding(Dp(10), Dp(7), Dp(10), Dp(7));
+        statusBadge.Background = RoundedBackground("#282117", "#51432A", 20);
+        header.AddView(statusBadge);
+
+        root.AddView(header, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+        var divider = new View(this);
+        divider.SetBackgroundColor(Color.ParseColor("#39332A"));
+        root.AddView(divider, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, Dp(1)));
+
+        // Scrollable mobile workspace
+        var scroll = new ScrollView(this)
+        {
+            FillViewport = true,
+            VerticalScrollBarEnabled = false
+        };
+
+        var body = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        body.SetPadding(Dp(16), Dp(17), Dp(16), Dp(22));
+
+        AddText(body, "АККАУНТЫ", 11, "#D8B66A", true, 0, Dp(9));
+
+        var accountScroll = new HorizontalScrollView(this)
+        {
+            HorizontalScrollBarEnabled = false
+        };
+        _accountCardsContainer = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        accountScroll.AddView(_accountCardsContainer);
+        body.AddView(accountScroll);
+
+        _statusText = CreateText(
+            "Мобильное пространство готово. Аккаунты пока не подключены",
+            12,
+            "#AAA49A");
+        _statusText.SetPadding(Dp(13), Dp(12), Dp(13), Dp(12));
+        _statusText.Background = RoundedBackground("#1B1916", "#39332A", 12);
+        body.AddView(_statusText, WithMargins(0, Dp(14), 0, Dp(17)));
+
+        _mainContentContainer = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        body.AddView(_mainContentContainer);
+
+        scroll.AddView(body);
+        root.AddView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, 0, 1));
+
+        // Fixed navigation, always available on phone
+        _navigationContainer = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal
+        };
+        _navigationContainer.SetBackgroundColor(Color.ParseColor("#191715"));
+        _navigationContainer.SetPadding(Dp(5), Dp(7), Dp(5), Dp(7));
+
+        var navDivider = new View(this);
+        navDivider.SetBackgroundColor(Color.ParseColor("#39332A"));
+        root.AddView(navDivider, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, Dp(1)));
+
+        root.AddView(_navigationContainer, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, Dp(64)));
+
+        SetContentView(root);
+
+        RenderAccountCards();
+        RenderNavigation();
+        RenderSection();
+    }
+    // ---------------------------------------------------------
+    // ACCOUNT SWITCHING
+    // ---------------------------------------------------------
+
+    private void RenderAccountCards()
+    {
+        if (_accountCardsContainer == null)
+            return;
+
+        _accountCardsContainer.RemoveAllViews();
+
+        foreach (var account in _accounts)
+        {
+            bool selected = account.Id == _selectedAccountId;
+
+            var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            card.SetGravity(GravityFlags.Center);
+
+            card.SetPadding(Dp(8), Dp(8), Dp(8), Dp(8));
+
+            card.Background = RoundedBackground(
+                selected ? "#49391D" : "#252525",
+                selected ? "#D8B66A" : "#454545",
+                12);
+
+            var cardParams = new LinearLayout.LayoutParams(
+                Dp(100),
+                Dp(94));
+
+            cardParams.RightMargin = Dp(8);
+
+            var logo = CreateText(
+                "WA",
+                15,
+                "#D8B66A",
+                true);
+
+            logo.Gravity = GravityFlags.Center;
+            logo.Background = RoundedBackground(
+                "#363029", "#51432A", 50);
+
+            card.AddView(
+                logo,
+                new LinearLayout.LayoutParams(Dp(34), Dp(34)));
+
+            var name = CreateText(
+                account.Name,
+                11,
+                "#F3E9D4",
+                true);
+
+            name.Gravity = GravityFlags.Center;
+
+            card.AddView(
+                name,
+                WithMargins(0, Dp(5), 0, 0));
+
+            var state = CreateText(
+                selected ? "Выбран" : "Не подключён",
+                9,
+                selected ? "#D8B66A" : "#AAA49A");
+
+            state.Gravity = GravityFlags.Center;
+
+            card.AddView(state);
+
+            card.Click += (_, _) =>
+            {
+                _selectedAccountId = account.Id;
+
+                RenderAccountCards();
+
+                if (_currentSection == "chats")
+                    RenderSection();
+                else
+                    SetStatus($"Выбран {account.Name}. Подключение ещё не настроено.");
+            };
+
+            _accountCardsContainer.AddView(card, cardParams);
+        }
+    }
+
+    // ---------------------------------------------------------
+    // NAVIGATION
+    // ---------------------------------------------------------
+
+    private void RenderNavigation()
+    {
+        if (_navigationContainer == null)
+            return;
+
+        _navigationContainer.RemoveAllViews();
+
+        AddNavigationItem("⌂", "home");
+        AddNavigationItem("◉", "chats");
+        AddNavigationItem("♙", "accounts");
+        AddNavigationItem("⋯", "tools");
+    }
+
+    private void AddNavigationItem(string title, string section)
+    {
+        if (_navigationContainer == null)
+            return;
+
+        bool selected = _currentSection == section;
+
+        var item = CreateText(
+            title,
+            25,
+            selected ? "#D8B66A" : "#AAA49A",
+            selected);
+
+        item.Gravity = GravityFlags.Center;
+        item.SetPadding(Dp(2), Dp(3), Dp(2), Dp(3));
+
+        item.Click += (_, _) =>
+        {
+            _currentSection = section;
+            RenderNavigation();
+            RenderSection();
+        };
+
+        _navigationContainer.AddView(
+            item,
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1));
+    }
+
+    // ---------------------------------------------------------
+    // SECTION RENDERING
+    // ---------------------------------------------------------
+
+    private void RenderSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        _mainContentContainer.RemoveAllViews();
+
+        switch (_currentSection)
+        {
+            case "home":
+                RenderHomeSection();
+                break;
+
+            case "chats":
+                RenderChatsSection();
+                break;
+
+            case "accounts":
+                RenderAccountsSection();
+                break;
+
+            case "tools":
+                RenderToolsSection();
+                break;
+
+            case "files":
+                RenderBridgeSection();
+                break;
+        }
+    }
+
+    private void RenderHomeSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        AddText(
+            _mainContentContainer,
+            "Добро пожаловать",
+            25,
+            "#F3E9D4",
+            true);
+
+        AddText(
+            _mainContentContainer,
+            "Твоё рабочее пространство MOMENTUM",
+            13,
+            "#AAA49A",
+            false,
+            Dp(5),
+            Dp(18));
+
+        var accessPanel = CreatePanel();
+        accessPanel.AddView(CreateText("Доступ оператора", 15, "#D8B66A", true));
+        accessPanel.AddView(
+            CreateText($"Организаций: {_organizations.Count}", 12, "#F3E9D4"),
+            WithMargins(0, Dp(8), 0, Dp(3)));
+
+        if (_organizations.Count == 0)
+        {
+            accessPanel.AddView(CreateText("Нет активных организаций.", 11, "#AAA49A"));
+        }
+        else
+        {
+            foreach (var organization in _organizations)
+                AddActionButton(accessPanel, organization.Name + " · Управление", () => _ = ShowOrganizationMembersAsync(organization));
+        }
+
+        if (string.Equals(_currentUserRole, "owner", StringComparison.OrdinalIgnoreCase))
+        {
+        AddActionButton(
+            accessPanel,
+            "+ Создать организацию",
+            ShowCreateOrganizationDialog);
+        }
+        accessPanel.AddView(
+            CreateText($"Рабочих пространств: {_workspaces.Count}", 12, "#F3E9D4"),
+            WithMargins(0, Dp(8), 0, Dp(3)));
+
+        if (_workspaces.Count == 0)
+        {
+            accessPanel.AddView(CreateText("Доступные рабочие пространства не найдены.", 11, "#AAA49A"));
+        }
+        else
+        {
+            foreach (var workspace in _workspaces)
+            {
+                var workspaceType = workspace.Type == "master"
+                    ? "Главное"
+                    : workspace.Type == "worker" ? "Оператор" : workspace.Type;
+                accessPanel.AddView(CreateText($"• {workspace.Name} · {workspaceType}", 12, "#F3E9D4"));
+            }
+        }
+
+        _mainContentContainer.AddView(accessPanel, WithMargins(0, 0, 0, Dp(18)));
+
+        AddSectionCard(
+            _mainContentContainer,
+            "Переписки",
+            "Все диалоги в одном рабочем пространстве",
+            "chats");
+
+        AddSectionCard(
+            _mainContentContainer,
+            "Мои аккаунты",
+            "Управление независимыми аккаунтами",
+            "accounts");
+
+        AddSectionCard(
+            _mainContentContainer,
+            "Инструменты",
+            "Переводчик, ИИ-помощник и заметки",
+            "tools");
+
+        AddSectionCard(
+            _mainContentContainer,
+            "Передача файлов",
+            "Работа с файлами Android Bridge",
+            "files");
+    }
+
+    private void ShowCreateOrganizationDialog()
+    {
+        var form = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+        form.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
+
+        var organizationInput = CreateLoginInput("Название организации", false);
+        var adminNameInput = CreateLoginInput("Имя первого администратора", false);
+        var adminUsernameInput = CreateLoginInput("Логин администратора (необязательно)", false);
+
+        form.AddView(organizationInput, WithMargins(0, 0, 0, Dp(10)));
+        form.AddView(adminNameInput, WithMargins(0, 0, 0, Dp(10)));
+        form.AddView(adminUsernameInput, WithMargins(0, 0, 0, Dp(10)));
+
+        var dialog = new AlertDialog.Builder(this)
+            .SetTitle("Создать организацию")
+            .SetView(form)
+            .SetNegativeButton("Отмена", (sender, args) => { })
+            .SetPositiveButton("Создать", (sender, args) =>
+            {
+                _ = CreateOrganizationAsync(
+                    organizationInput.Text?.Trim() ?? string.Empty,
+                    adminNameInput.Text?.Trim() ?? string.Empty,
+                    adminUsernameInput.Text?.Trim() ?? string.Empty);
+            })
+            .Create();
+
+        dialog.Show();
+    }
+
+    private async Task CreateOrganizationAsync(
+        string organizationName,
+        string adminName,
+        string adminUsername)
+    {
+        if (string.IsNullOrWhiteSpace(organizationName) ||
+            string.IsNullOrWhiteSpace(adminName))
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("Не заполнены поля")
+                .SetMessage("Укажите название организации и имя первого администратора.")
+                .SetPositiveButton("OK", (sender, args) => { })
+                .Show();
+            return;
+        }
+
+        if (_coreApiClient == null || _authTokenStore == null)
+        {
+            SetStatus("Компоненты API или авторизации недоступны.");
+            return;
+        }
+
+        var token = _authTokenStore.ReadToken();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            SetStatus("Сессия не найдена. Войдите снова.");
+            return;
+        }
+
+        try
+        {
+            var result = await _coreApiClient.CreateOrganizationAsync(
+                organizationName,
+                adminName,
+                token,
+                string.IsNullOrWhiteSpace(adminUsername) ? null : adminUsername);
+
+            await LoadSessionDataAsync(token);
+            RenderSection();
+
+            new AlertDialog.Builder(this)
+                .SetTitle("Организация создана")
+                .SetMessage(
+                    $"Организация: {organizationName}\n\n" +
+                    $"Администратор: {result.Username}\n\n" +
+                    $"Код приглашения:\n{result.InvitationCode}\n\n" +
+                    $"Действителен до: {result.ExpiresAt}\n\n" +
+                    "Сохраните код и передайте его администратору.")
+                .SetPositiveButton("OK", (sender, args) => { })
+                .Show();
+        }
+        catch (Exception ex)
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("Не удалось создать организацию")
+                .SetMessage(ex.Message)
+                .SetPositiveButton("OK", (sender, args) => { })
+                .Show();
+        }
+    }
+    private async Task ShowOrganizationMembersAsync(OrganizationDto organization)
+    {
+        if (_coreApiClient == null || _authTokenStore == null)
+            return;
+
+        var token = _authTokenStore.ReadToken();
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            SetStatus("Сессия не найдена. Войдите снова.");
+            return;
+        }
+
+        try
+        {
+            var members = await _coreApiClient.GetOrganizationMembersAsync(
+                organization.Id,
+                token);
+
+            var message = new System.Text.StringBuilder();
+
+            message.AppendLine($"Организация: {organization.Name}");
+            message.AppendLine();
+            message.AppendLine($"Участников: {members.Count}");
+            message.AppendLine();
+
+            foreach (var member in members)
+            {
+                message.AppendLine(member.Name);
+                message.AppendLine($"Роль: {member.Role}");
+                message.AppendLine($"Статус: {(member.Active ? "Активен" : "Неактивен")}");
+                message.AppendLine();
+            }
+
+            var dialog = new AlertDialog.Builder(this)
+                .SetTitle("Управление организацией")
+                .SetMessage(message.ToString())
+                .SetPositiveButton("Пригласить оператора", (sender, args) =>
+                {
+                    ShowInviteOperatorDialog(organization);
+                })
+                .SetNeutralButton("Обновить", (sender, args) =>
+                {
+                    _ = ShowOrganizationMembersAsync(organization);
+                })
+                .SetNegativeButton("Закрыть", (sender, args) => { })
+                .Create();
+
+            dialog.Show();
+        }
+        catch (Exception ex)
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("Не удалось загрузить участников")
+                .SetMessage(ex.Message)
+                .SetPositiveButton("Повторить", (sender, args) =>
+                {
+                    _ = ShowOrganizationMembersAsync(organization);
+                })
+                .SetNegativeButton("Закрыть", (sender, args) => { })
+                .Show();
+        }
+    }
+
+    private void ShowInviteOperatorDialog(OrganizationDto organization)
+    {
+        var form = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+
+        form.SetPadding(Dp(8), Dp(4), Dp(8), Dp(4));
+
+        var nameInput = CreateLoginInput("Имя оператора", false);
+        var usernameInput = CreateLoginInput("Логин (необязательно)", false);
+
+        form.AddView(nameInput, WithMargins(0, 0, 0, Dp(10)));
+        form.AddView(usernameInput, WithMargins(0, 0, 0, Dp(10)));
+
+        var dialog = new AlertDialog.Builder(this)
+            .SetTitle("Пригласить оператора")
+            .SetView(form)
+            .SetNegativeButton("Отмена", (sender, args) => { })
+            .SetPositiveButton("Создать приглашение", (sender, args) =>
+            {
+                _ = CreateOperatorInvitationAsync(
+                    organization,
+                    nameInput.Text?.Trim() ?? string.Empty,
+                    usernameInput.Text?.Trim() ?? string.Empty);
+            })
+            .Create();
+
+        dialog.Show();
+    }
+
+    private async Task CreateOperatorInvitationAsync(
+        OrganizationDto organization,
+        string name,
+        string username)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("Не указано имя")
+                .SetMessage("Введите имя оператора.")
+                .SetPositiveButton("OK", (sender, args) => { })
+                .Show();
+
+            return;
+        }
+
+        if (_coreApiClient == null || _authTokenStore == null)
+            return;
+
+        var token = _authTokenStore.ReadToken();
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            SetStatus("Сессия не найдена. Войдите снова.");
+            return;
+        }
+
+        try
+        {
+            var result = await _coreApiClient.InviteOperatorAsync(
+                organization.Id,
+                name,
+                token,
+                string.IsNullOrWhiteSpace(username) ? null : username);
+
+            new AlertDialog.Builder(this)
+                .SetTitle("Приглашение создано")
+                .SetMessage(
+                    $"Организация: {organization.Name}\n\n" +
+                    $"Оператор: {name}\n\n" +
+                    $"Логин: {result.Username}\n\n" +
+                    $"Код приглашения:\n{result.InvitationCode}\n\n" +
+                    $"Действителен до: {result.ExpiresAt}\n\n" +
+                    "Передайте оператору логин и код для активации.")
+                .SetPositiveButton("OK", (sender, args) =>
+                {
+                    _ = ShowOrganizationMembersAsync(organization);
+                })
+                .Show();
+        }
+        catch (Exception ex)
+        {
+            new AlertDialog.Builder(this)
+                .SetTitle("Не удалось создать приглашение")
+                .SetMessage(ex.Message)
+                .SetPositiveButton("OK", (sender, args) => { })
+                .Show();
+        }
+    }
+    private void RenderChatsSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        var account = GetSelectedAccount();
+
+        AddText(
+            _mainContentContainer,
+            "Переписки",
+            24,
+            "#F3E9D4",
+            true);
+
+        AddText(
+            _mainContentContainer,
+            account.Name,
+            14,
+            "#D8B66A",
+            true,
+            Dp(8),
+            Dp(14));
+
+        var empty = CreatePanel();
+
+        empty.AddView(
+            CreateText("Здесь будут ваши диалоги", 17, "#F3E9D4", true));
+
+        empty.AddView(
+            CreateText(
+                "Сначала подключите аккаунт. После подключения здесь появятся контакты, сообщения и медиафайлы.",
+                13,
+                "#AAA49A"),
+            WithMargins(0, Dp(8), 0, 0));
+
+        _mainContentContainer.AddView(
+            empty,
+            WithMargins(0, Dp(5), 0, 0));
+
+        AddText(
+            _mainContentContainer,
+            "Сейчас выбранный аккаунт не подключён.",
+            11,
+            "#AAA49A",
+            false,
+            Dp(12));
+    }
+
+    private void RenderAccountsSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        AddText(
+            _mainContentContainer,
+            "Управление аккаунтами",
+            22,
+            "#F3E9D4",
+            true);
+
+        AddText(
+            _mainContentContainer,
+            "Каждый аккаунт будет иметь собственные контакты и переписки.",
+            13,
+            "#AAA49A",
+            false,
+            Dp(6),
+            Dp(15));
+
+        foreach (var account in _accounts)
+        {
+            var row = CreatePanel();
+
+            row.AddView(
+                CreateText(account.Name, 15, "#F3E9D4", true));
+
+            row.AddView(
+                CreateText(
+                    "Не подключён · Номер не добавлен",
+                    11,
+                    "#AAA49A"),
+                WithMargins(0, Dp(5), 0, 0));
+
+            if (account.Id == _selectedAccountId)
+            {
+                row.Background = RoundedBackground(
+                    "#302719", "#D8B66A", 12);
+
+                row.AddView(
+                    CreateText(
+                        "Выбран для работы",
+                        10,
+                        "#D8B66A",
+                        true),
+                    WithMargins(0, Dp(5), 0, 0));
+            }
+
+            row.Click += (_, _) =>
+            {
+                _selectedAccountId = account.Id;
+                RenderAccountCards();
+                RenderSection();
+
+                SetStatus($"Выбран {account.Name}.");
+            };
+
+            _mainContentContainer.AddView(
+                row,
+                WithMargins(0, 0, 0, Dp(9)));
+        }
+
+        AddActionButton(
+            _mainContentContainer,
+            "+ Добавить WhatsApp",
+            () =>
+            {
+                SetStatus(
+                    "Подключение новых WhatsApp-аккаунтов будет добавлено после реализации серверной интеграции.");
+
+                Toast.MakeText(
+                    this,
+                    "Функция подключения ещё разрабатывается",
+                    ToastLength.Short)?.Show();
+            });
+    }
+
+    private void RenderToolsSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        AddText(_mainContentContainer, "\u0415\u0449\u0451", 24, "#F3E9D4", true);
+
+        AddSectionCard(
+            _mainContentContainer,
+            "\u0418\u0418-\u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a",
+            "\u041f\u043e\u043c\u043e\u0449\u044c \u0432 \u043f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u043a\u0435 \u043e\u0442\u0432\u0435\u0442\u043e\u0432",
+            null);
+
+        AddSectionCard(
+            _mainContentContainer,
+            "\u0417\u0430\u043c\u0435\u0442\u043a\u0438",
+            "\u0420\u0430\u0431\u043e\u0447\u0438\u0435 \u0437\u0430\u043f\u0438\u0441\u0438 \u0438 \u043a\u043e\u043d\u0442\u0435\u043a\u0441\u0442 \u043e\u0431\u0449\u0435\u043d\u0438\u044f",
+            null);
+
+        AddSectionCard(
+            _mainContentContainer,
+            "\u0424\u0430\u0439\u043b\u044b",
+            "\u041f\u0435\u0440\u0435\u0434\u0430\u0447\u0430 \u0438 \u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440 \u0444\u0430\u0439\u043b\u043e\u0432",
+            "files");
+
+        AddActionButton(
+            _mainContentContainer,
+            "Выйти из аккаунта",
+            Logout);
+    }
+
+    private void RenderBridgeSection()
+    {
+        if (_mainContentContainer == null)
+            return;
+
+        AddText(
+            _mainContentContainer,
+            "Передача файлов",
+            22,
+            "#F3E9D4",
+            true);
+
+        AddText(
+            _mainContentContainer,
+            "Сохранённая функция Android Bridge",
+            12,
+            "#AAA49A",
+            false,
+            Dp(5),
+            Dp(12));
+
+        _outgoingPathText = CreateText(
+            "",
+            11,
+            "#AAA49A");
+
+        AddActionButton(
+            _mainContentContainer,
+            "Обновить списки файлов",
+            RefreshFileLists);
+
+        AddText(
+            _mainContentContainer,
+            "Полученные файлы",
+            16,
+            "#D8B66A",
+            true,
+            Dp(15),
+            Dp(5));
+
+        _incomingFilesContainer = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+
+        _mainContentContainer.AddView(_incomingFilesContainer);
+
+        AddText(
+            _mainContentContainer,
+            "Файлы для передачи",
+            16,
+            "#D8B66A",
+            true,
+            Dp(15),
+            Dp(5));
+
+        _outgoingPathText.SetPadding(
+            Dp(5), Dp(5), Dp(5), Dp(8));
+
+        _mainContentContainer.AddView(_outgoingPathText);
+
+        _outgoingFilesContainer = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+
+        _mainContentContainer.AddView(_outgoingFilesContainer);
+
+        AddText(
+            _mainContentContainer,
+            "Передача файлов сохраняет прежний механизм Android Bridge.",
+            11,
+            "#AAA49A",
+            false,
+            Dp(12),
+            Dp(15));
+
+        RefreshFileLists();
+    }
+
+    // ---------------------------------------------------------
+    // UI HELPERS
+    // ---------------------------------------------------------
+
+    private TextView CreateText(
+        string text,
+        float size,
+        string color,
+        bool bold = false)
+    {
+        var view = new TextView(this)
+        {
+            Text = text,
+            TextSize = size,
+            Gravity = GravityFlags.CenterVertical
+        };
+
+        view.SetTextColor(Color.ParseColor(color));
+
+        if (bold)
+            view.SetTypeface(null, TypefaceStyle.Bold);
+
+        return view;
+    }
+
+    private void AddText(
+        LinearLayout parent,
+        string text,
+        float size,
+        string color,
+        bool bold = false,
+        int top = 0,
+        int bottom = 0)
+    {
+        parent.AddView(
+            CreateText(text, size, color, bold),
+            WithMargins(0, top, 0, bottom));
+    }
+
+    private LinearLayout CreatePanel()
+    {
+        var panel = new LinearLayout(this)
+        {
+            Orientation = Orientation.Vertical
+        };
+
+        panel.SetPadding(Dp(14), Dp(13), Dp(14), Dp(13));
+        panel.Background = RoundedBackground(
+            "#201D18", "#39332A", 12);
+
+        return panel;
+    }
+
+    private void AddSectionCard(
+        LinearLayout parent,
+        string title,
+        string subtitle,
+        string? target)
+    {
+        var card = CreatePanel();
+
+        card.AddView(
+            CreateText(title, 16, "#F3E9D4", true));
+
+        card.AddView(
+            CreateText(subtitle, 12, "#AAA49A"),
+            WithMargins(0, Dp(5), 0, 0));
+
+        if (target != null)
+        {
+            card.Click += (_, _) =>
+            {
+                _currentSection = target;
+                RenderNavigation();
+                RenderSection();
+            };
+        }
+
+        parent.AddView(
+            card,
+            WithMargins(0, 0, 0, Dp(10)));
+    }
+
+    private void AddActionButton(
+        LinearLayout parent,
+        string title,
+        Action action)
+    {
+        var button = CreateText(
+            title,
+            14,
+            "#D8B66A",
+            true);
+
+        button.Gravity = GravityFlags.Center;
+        button.SetPadding(Dp(12), Dp(13), Dp(12), Dp(13));
+        button.Background = RoundedBackground(
+            "#302719", "#D8B66A", 12);
+
+        button.Click += (_, _) => action();
+
+        parent.AddView(
+            button,
+            WithMargins(0, Dp(5), 0, Dp(10)));
+    }
+
+    private GradientDrawable RoundedBackground(
+        string fill,
+        string stroke,
+        int radius)
+    {
+        var drawable = new GradientDrawable();
+
+        drawable.SetColor(Color.ParseColor(fill));
+        drawable.SetCornerRadius(Dp(radius));
+        drawable.SetStroke(Dp(1), Color.ParseColor(stroke));
+
+        return drawable;
+    }
+
+    private LinearLayout.LayoutParams WithMargins(
+        int left,
+        int top,
+        int right,
+        int bottom)
+    {
+        var parameters = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent,
+            ViewGroup.LayoutParams.WrapContent);
+
+        parameters.LeftMargin = left;
+        parameters.TopMargin = top;
+        parameters.RightMargin = right;
+        parameters.BottomMargin = bottom;
+
+        return parameters;
+    }
+
+    private int Dp(int value)
+    {
+        return (int)(value * Resources.DisplayMetrics.Density + 0.5f);
+    }
+
+    private AccountSlot GetSelectedAccount()
+    {
+        foreach (var account in _accounts)
+        {
+            if (account.Id == _selectedAccountId)
+                return account;
+        }
+
+        return _accounts[0];
+    }
+
+    private sealed class AccountSlot
+    {
+        public string Id { get; }
+        public string Name { get; }
+
+        public AccountSlot(string id, string name)
+        {
+            Id = id;
+            Name = name;
+        }
+    }
+
+    // ---------------------------------------------------------
+    // INCOMING FILES
+    // ---------------------------------------------------------
+
+    private async void HandleIncomingShare(Intent? intent)
+    {
+        if (_fileStore == null || intent == null)
+            return;
+
+        if (intent.Action != Intent.ActionSend &&
+            intent.Action != Intent.ActionSendMultiple)
+            return;
+
+        var incomingUris = ExtractIncomingUris(intent);
+
+        if (incomingUris.Count == 0)
+        {
+            SetStatus("Не удалось найти переданный файл.");
+            return;
+        }
+
+        var savedCount = 0;
+        var errors = 0;
+
+        foreach (var uri in incomingUris)
+        {
+            try
+            {
+                await _fileStore.CopyIncomingAsync(ContentResolver!, uri);
+                savedCount++;
+            }
+            catch (Exception)
+            {
+                errors++;
+            }
+        }
+
+        if (savedCount > 0 && errors == 0)
+            SetStatus($"Получено файлов: {savedCount}. Оригиналы сохранены.");
+        else if (savedCount > 0)
+            SetStatus($"Сохранено файлов: {savedCount}. Не удалось получить: {errors}.");
+        else
+            SetStatus("Не удалось сохранить переданные файлы.");
+
+        if (_currentSection == "files")
+            RefreshFileLists();
+    }
+
+    private static List<AndroidUri> ExtractIncomingUris(Intent intent)
+    {
+        var result = new List<AndroidUri>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void AddUri(AndroidUri? uri)
+        {
+            if (uri == null)
+                return;
+
+            var key = uri.ToString();
+
+            if (seen.Add(key))
+                result.Add(uri);
+        }
+
+        var clipData = intent.ClipData;
+
+        if (clipData != null)
+        {
+            for (var index = 0; index < clipData.ItemCount; index++)
+                AddUri(clipData.GetItemAt(index)?.Uri);
+        }
+
+        if (intent.Action == Intent.ActionSendMultiple)
+        {
+            var streamItems = intent.GetParcelableArrayListExtra(
+                Intent.ExtraStream);
+
+            if (streamItems != null)
+            {
+                foreach (var item in streamItems)
+                    AddUri(item as AndroidUri);
+            }
+        }
+        else if (result.Count == 0)
+        {
+            AddUri(
+                intent.GetParcelableExtra(Intent.ExtraStream)
+                as AndroidUri);
+        }
+
+        return result;
+    }
+
+    // ---------------------------------------------------------
+    // FILE BRIDGE
+    // ---------------------------------------------------------
+
+    private void RefreshFileLists()
+    {
+        if (_fileStore == null ||
+            _incomingFilesContainer == null ||
+            _outgoingFilesContainer == null)
+            return;
+
+        _fileStore.EnsureDirectories();
+
+        _incomingFilesContainer.RemoveAllViews();
+        _outgoingFilesContainer.RemoveAllViews();
+
+        var incomingFiles = _fileStore.GetIncomingFiles();
+
+        if (incomingFiles.Count == 0)
+        {
+            AddInfoRow(
+                _incomingFilesContainer,
+                "Пока нет полученных файлов.");
+        }
+        else
+        {
+            foreach (var file in incomingFiles)
+            {
+                AddInfoRow(
+                    _incomingFilesContainer,
+                    $"{file.Name} · {AndroidFileStore.FormatSize(file.Length)}");
+            }
+        }
+
+        var outgoingFiles = _fileStore.GetOutgoingFiles();
+
+        if (outgoingFiles.Count == 0)
+        {
+            AddInfoRow(
+                _outgoingFilesContainer,
+                "Пока нет файлов для передачи.");
+        }
+        else
+        {
+            foreach (var file in outgoingFiles)
+            {
+                AddActionButton(
+                    _outgoingFilesContainer,
+                    $"Передать файл: {file.Name} ({AndroidFileStore.FormatSize(file.Length)})",
+                    () => ShareOutgoingFile(file));
+            }
+        }
+
+        if (_outgoingPathText != null)
+        {
+            _outgoingPathText.Text =
+                $"Папка файлов:\n{_fileStore.OutgoingDirectory}";
+        }
+    }
+
+    private void AddInfoRow(
+        LinearLayout container,
+        string text)
+    {
+        var row = CreateText(text, 12, "#AAA49A");
+
+        row.SetPadding(
+            Dp(5), Dp(9), Dp(5), Dp(9));
+
+        container.AddView(row);
+    }
+
+    private void ShareOutgoingFile(FileInfo file)
+    {
+        if (!file.Exists)
+        {
+            SetStatus("Исходящий файл не найден.");
+            RefreshFileLists();
+            return;
+        }
+
+        try
+        {
+            var contentUri = BridgeFileProvider.BuildOutgoingUri(file);
+
+            var shareIntent = new Intent(Intent.ActionSend);
+
+            shareIntent.SetType(
+                AndroidFileStore.GetMimeType(file));
+
+            shareIntent.PutExtra(
+                Intent.ExtraStream,
+                contentUri);
+
+            shareIntent.ClipData = ClipData.NewUri(
+                ContentResolver,
+                file.Name,
+                contentUri);
+
+            shareIntent.AddFlags(
+                ActivityFlags.GrantReadUriPermission);
+
+            var chooser = Intent.CreateChooser(
+                shareIntent,
+                "Выберите приложение для передачи файла");
+
+            StartActivity(chooser);
+
+            SetStatus("Открыто системное меню передачи файла.");
+        }
+        catch (ActivityNotFoundException)
+        {
+            SetStatus("На устройстве нет приложения для передачи файла.");
+        }
+        catch (Exception)
+        {
+            SetStatus("Не удалось подготовить файл для передачи.");
+        }
+    }
+
+    private void SetStatus(string message)
+    {
+        if (_statusText != null)
+            _statusText.Text = message;
+    }
+}
+
+
+

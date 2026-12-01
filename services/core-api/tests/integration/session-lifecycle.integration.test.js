@@ -11,6 +11,7 @@ assert.equal(
 );
 
 const { db } = await import("../../dist/db/database.js");
+const { setPassword } = await import("../../dist/auth/password.service.js");
 const { createSession, getSession, deleteSession } = await import(
   "../../dist/auth/auth.service.js"
 );
@@ -78,4 +79,26 @@ test("inactive user session becomes invalid immediately", async () => {
 }); 
 test.after(async () => {
   await db.end();
+});
+
+test("changing a password revokes all existing sessions", async () => {
+  const userId = randomUUID();
+  let token;
+
+  try {
+    await db.query(
+      `INSERT INTO users (id, name, role, active)
+       VALUES ($1, 'Password Session Revocation Test', 'operator', TRUE)`,
+      [userId],
+    );
+    token = await createSession(userId, "operator");
+    assert.ok(await getSession(token));
+
+    await setPassword(userId, "test-password-that-is-long-enough");
+
+    assert.equal(await getSession(token), undefined);
+  } finally {
+    if (token) await deleteSession(token);
+    await db.query("DELETE FROM users WHERE id = $1", [userId]);
+  }
 });

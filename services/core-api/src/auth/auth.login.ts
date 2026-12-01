@@ -1,12 +1,12 @@
-import { getUserById } from "../user/user.service.js";
+import { getUserByLogin } from "../user/user.service.js";
 import { createSession } from "./auth.service.js";
 import { verifyPassword } from "./password.service.js";
 
 export async function login(
-  userId: string,
+  userIdOrUsername: string,
   password: string,
 ): Promise<string | undefined> {
-  const user = await getUserById(userId);
+  const user = await getUserByLogin(userIdOrUsername);
 
   if (!user || !user.active) {
     return undefined;

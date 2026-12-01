@@ -1,4 +1,3 @@
-
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
 import type { Device, DeviceStatus } from "./device.types.js";
@@ -36,8 +35,16 @@ export async function registerDevice(
     `INSERT INTO devices (id, name, user_id, workspace_id, status)
      SELECT $1, $2, $3, w.id, 'pending'
      FROM workspaces w
+     JOIN organizations o
+       ON o.id = w.organization_id
+      AND o.active = TRUE
+     JOIN organization_members m
+       ON m.organization_id = w.organization_id
+      AND m.user_id = $3
+      AND m.active = TRUE
      WHERE w.id = $4
        AND w.owner_id = $3
+       AND w.organization_id IS NOT NULL
        AND w.active = TRUE
        AND w.type = 'worker'
      RETURNING id, name, user_id, workspace_id, status, created_at, last_seen_at`,
@@ -55,10 +62,19 @@ export async function getDevicesForUser(
   userId: string,
 ): Promise<Device[]> {
   const result = await db.query<DeviceRow>(
-    `SELECT id, name, user_id, workspace_id, status, created_at, last_seen_at
-     FROM devices
-     WHERE user_id = $1
-     ORDER BY created_at DESC`,
+    `SELECT d.id, d.name, d.user_id, d.workspace_id,
+            d.status, d.created_at, d.last_seen_at
+     FROM devices d
+     JOIN workspaces w ON w.id = d.workspace_id
+     JOIN organizations o
+       ON o.id = w.organization_id
+      AND o.active = TRUE
+     JOIN organization_members m
+       ON m.organization_id = w.organization_id
+      AND m.user_id = $1
+      AND m.active = TRUE
+     WHERE d.user_id = $1
+     ORDER BY d.created_at DESC`,
     [userId],
   );
 
@@ -70,9 +86,18 @@ export async function getDeviceForUser(
   userId: string,
 ): Promise<Device | null> {
   const result = await db.query<DeviceRow>(
-    `SELECT id, name, user_id, workspace_id, status, created_at, last_seen_at
-     FROM devices
-     WHERE id = $1 AND user_id = $2`,
+    `SELECT d.id, d.name, d.user_id, d.workspace_id,
+            d.status, d.created_at, d.last_seen_at
+     FROM devices d
+     JOIN workspaces w ON w.id = d.workspace_id
+     JOIN organizations o
+       ON o.id = w.organization_id
+      AND o.active = TRUE
+     JOIN organization_members m
+       ON m.organization_id = w.organization_id
+      AND m.user_id = $2
+      AND m.active = TRUE
+     WHERE d.id = $1 AND d.user_id = $2`,
     [deviceId, userId],
   );
 
@@ -92,9 +117,17 @@ export async function updateDeviceStatus(
     `UPDATE devices d
      SET status = $3
      FROM workspaces w
+     JOIN organizations o
+       ON o.id = w.organization_id
+      AND o.active = TRUE
+     JOIN organization_members m
+       ON m.organization_id = w.organization_id
+      AND m.user_id = $2
+      AND m.active = TRUE
      WHERE d.id = $1
        AND d.workspace_id = w.id
        AND w.owner_id = $2
+       AND w.organization_id IS NOT NULL
        AND d.status <> 'revoked'
      RETURNING d.id, d.name, d.user_id, d.workspace_id, d.status,
                d.created_at, d.last_seen_at`,

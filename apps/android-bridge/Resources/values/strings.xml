@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">MOMENTUM Bridge</string>
+    <string name="bridge_ready">Мост готов. Можно передать сюда файл из WhatsApp или подготовить файл для отправки.</string>
+    <string name="refresh_lists">Обновить списки файлов</string>
+    <string name="incoming_header">Получено из WhatsApp</string>
+    <string name="outgoing_header">Передать в WhatsApp</string>
+    <string name="outgoing_path_title">Папка для файлов с компьютера:</string>
+    <string name="no_incoming_files">Пока нет полученных файлов.</string>
+    <string name="no_outgoing_files">Пока нет файлов для отправки. Скопируйте файл с компьютера в указанную выше папку и обновите список.</string>
+    <string name="no_shared_file_received">Не удалось найти файл в переданном сообщении.</string>
+    <string name="incoming_copy_failed">Не удалось сохранить переданный файл. Проверьте доступ к источнику.</string>
+    <string name="outgoing_file_missing">Исходящий файл не найден. Обновите список.</string>
+    <string name="share_to_whatsapp">Выберите WhatsApp для передачи файла</string>
+    <string name="share_sheet_opened">Открылось системное меню передачи. Выберите WhatsApp, затем чат и подтвердите отправку.</string>
+    <string name="no_share_target">На устройстве нет приложения, которое может принять этот файл.</string>
+    <string name="outgoing_share_failed">Не удалось подготовить файл для передачи.</string>
+    <string name="bridge_instructions">Входящие файлы копируются в хранилище MOMENTUM Bridge. Для исходящей передачи скопируйте файл с компьютера в папку выше через ADB, нажмите «Обновить списки файлов», затем выберите файл. WhatsApp откроет выбор чата; отправка выполняется после подтверждения пользователя.</string>
+</resources>

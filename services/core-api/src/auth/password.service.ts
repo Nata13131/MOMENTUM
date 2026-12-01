@@ -24,16 +24,34 @@ export async function setPassword(
   const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
   const passwordHash = `scrypt$${salt}$${derivedKey.toString("hex")}`;
 
-  const queryable = client ?? db;
+  const savePasswordAndRevokeSessions = async (queryable: PoolClient) => {
+    await queryable.query(
+      `INSERT INTO user_credentials (user_id, password_hash, password_updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (user_id)
+       DO UPDATE SET password_hash = EXCLUDED.password_hash,
+                     password_updated_at = NOW()`,
+      [userId, passwordHash],
+    );
+    await queryable.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+  };
 
-  await queryable.query(
-    `INSERT INTO user_credentials (user_id, password_hash, password_updated_at)
-     VALUES ($1, $2, NOW())
-     ON CONFLICT (user_id)
-     DO UPDATE SET password_hash = EXCLUDED.password_hash,
-                   password_updated_at = NOW()`,
-    [userId, passwordHash],
-  );
+  if (client) {
+    await savePasswordAndRevokeSessions(client);
+    return;
+  }
+
+  const transaction = await db.connect();
+  try {
+    await transaction.query("BEGIN");
+    await savePasswordAndRevokeSessions(transaction);
+    await transaction.query("COMMIT");
+  } catch (error) {
+    await transaction.query("ROLLBACK");
+    throw error;
+  } finally {
+    transaction.release();
+  }
 }
 
 export async function verifyPassword(
